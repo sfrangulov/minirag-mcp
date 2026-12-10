@@ -213,7 +213,12 @@ def _read_both(
     image: Image.Image, config: Config, path: Path, *, dpi: int | None, page: int
 ) -> tuple[str, bool]:
     recognized = _recognize(image, config, path, dpi=dpi)
-    if recognized.confidence >= config.ocr_second_reader_below / 100 or not ocr_vision.available():
+    if (
+        recognized.confidence >= config.ocr_second_reader_below / 100
+        or not ocr_vision.available()
+        or not ocr_vision.languages(config.ocr_lang)
+        or _kazakh(recognized.text, config)
+    ):
         return recognized.text, False
     try:
         languages = ocr_vision.languages(config.ocr_lang)
@@ -233,6 +238,15 @@ def _read_both(
         return replace(line, box=_upright_box(line.box, recognized.turns, image.size))
 
     return splice([upright(line) for line in recognized.lines], [upright(s) for s in seen]), True
+
+
+_KAZAKH = frozenset("ӘҒҚҢӨҰҮҺІәғқңөұүһі")
+
+
+def _kazakh(text: str, config: Config) -> bool:
+    """Whether Tesseract, reading Kazakh, found Kazakh letters on the page. Vision has no
+    Kazakh: spliced in, its reading would write them as Russian look-alikes."""
+    return "kaz" in config.ocr_lang.split("+") and any(c in _KAZAKH for c in text)
 
 
 def splice(tess_lines: Sequence[Line], vision_lines: Sequence[Line]) -> str:
@@ -447,6 +461,7 @@ def _recorded_dpi(frame: Image.Image) -> int | None:
 TESSDATA_COMMIT = "87416418657359cb625c412a48b6e1d6d41c29bd"  # tessdata_fast main, 2024-08-01
 TESSDATA_SHA256 = {
     "eng": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    "kaz": "fcc01eed3815a42b9c6321c4c9d3606f39b166cbf95ade98b7d8d12063eae53d",
     "osd": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
     "rus": "e16e5e036cce1d9ec2b00063cf8b54472625b9e14d893a169e2b0dedeb4df225",
 }
@@ -465,8 +480,8 @@ def tesseract_languages(value: str) -> str:
     known = [name for name in TESSDATA_SHA256 if name != "osd"]
     if any(part not in known for part in parts) or len(set(parts)) != len(parts):
         raise ValueError(
-            f"{value!r} is not a language set OCR can read: use rus, eng or both joined "
-            "by '+' (rus+eng), or the 1.x names eslav, en"
+            f"{value!r} is not a language set OCR can read: use rus, kaz, eng or several "
+            "joined by '+' (rus+kaz+eng), or the 1.x names eslav, en"
         )
     return "+".join(parts)
 
