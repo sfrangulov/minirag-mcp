@@ -43,6 +43,8 @@ def test_available_needs_macos_and_the_bindings(monkeypatch, platform, missing, 
         ("rus", ["ru-RU"]),
         ("eng", ["en-US"]),
         ("eng+rus", ["en-US", "ru-RU"]),
+        ("rus+kaz+eng", ["ru-RU", "en-US"]),  # Vision has no Kazakh
+        ("kaz", []),
     ],
 )
 def test_languages_are_tesseracts_in_visions_spelling(ocr_lang, expected):

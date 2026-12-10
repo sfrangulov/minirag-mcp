@@ -138,7 +138,9 @@ def test_ocr_defaults(tmp_path):
     assert cfg.ocr_min_chars_per_page == 25
 
 
-@pytest.mark.parametrize("value,expected", [("eslav", "rus+eng"), ("eng", "eng")])
+@pytest.mark.parametrize(
+    "value,expected", [("eslav", "rus+eng"), ("eng", "eng"), ("rus+kaz+eng", "rus+kaz+eng")]
+)
 def test_ocr_lang_takes_tesseract_spelling_and_the_1x_names(tmp_path, value, expected):
     cfg = load_config({"RAG_OCR_LANG": value}, cwd=tmp_path)
     assert cfg.ocr_lang == expected

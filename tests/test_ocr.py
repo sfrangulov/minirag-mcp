@@ -786,6 +786,45 @@ def test_an_account_in_visions_reading_is_put_right_too(
 
 
 @pytest.mark.parametrize("how", ["image", "pdf"])
+def test_an_unsure_kazakh_page_is_not_read_again_by_vision(
+    fake_tess, vision, monkeypatch, tmp_path, how
+):
+    """Vision has no Kazakh: spliced in, its reading would turn Ә, Қ, Ү and the rest into
+    Russian look-alikes."""
+    cfg = load_config({"RAG_OCR_LANG": "rus+kaz+eng"}, cwd=tmp_path)
+    fake_tess.texts = [_reading("Төлем тапсырмасы\nнөмірі 7OO\n", 70)]
+    vision.lines = _VISION_READS
+    text, engine = _read_one_page(how, monkeypatch, cfg, tmp_path)
+    assert (text, engine) == ("Төлем тапсырмасы\nнөмірі 7OO", ocr.ENGINE_TESSERACT)
+    assert vision.calls == []
+
+
+@pytest.mark.parametrize("how", ["image", "pdf"])
+def test_an_unsure_page_without_kazakh_letters_still_goes_to_vision(
+    fake_tess, vision, monkeypatch, tmp_path, how
+):
+    cfg = load_config({"RAG_OCR_LANG": "rus+kaz+eng"}, cwd=tmp_path)
+    fake_tess.texts = [_UNSURE]
+    vision.lines = _VISION_READS
+    text, engine = _read_one_page(how, monkeypatch, cfg, tmp_path)
+    assert (text, engine) == ("Договор поставки\nnomer 700", ocr.ENGINE_TESSERACT_VISION)
+    size = (400, 120) if how == "image" else (8, 8)
+    assert vision.calls == [(size, 0, ["ru-RU", "en-US"])]
+
+
+@pytest.mark.parametrize("how", ["image", "pdf"])
+def test_kazakh_alone_has_no_second_reader(fake_tess, vision, monkeypatch, tmp_path, how):
+    cfg = load_config({"RAG_OCR_LANG": "kaz"}, cwd=tmp_path)
+    fake_tess.texts = [_UNSURE]
+    vision.lines = _VISION_READS
+    assert _read_one_page(how, monkeypatch, cfg, tmp_path) == (
+        "Dogovor postavki\nnomer 7OO",
+        ocr.ENGINE_TESSERACT,
+    )
+    assert vision.calls == []
+
+
+@pytest.mark.parametrize("how", ["image", "pdf"])
 def test_without_vision_an_unsure_page_keeps_tesseracts_text(
     fake_tess, vision, monkeypatch, cfg, tmp_path, how
 ):
@@ -1201,6 +1240,8 @@ def test_real_engine_reports_an_empty_page_as_no_lines_and_no_confidence(tmp_pat
         (" ENG + rus ", "eng+rus"),
         ("eslav", "rus+eng"),
         ("en", "eng"),
+        ("rus+kaz+eng", "rus+kaz+eng"),
+        ("kaz", "kaz"),
     ],
 )
 def test_tesseract_languages(value, expected):
@@ -1226,7 +1267,7 @@ def tessdata_server(monkeypatch):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     state = _TessdataServer()
-    for name in ("eng", "osd", "rus"):
+    for name in ("eng", "kaz", "osd", "rus"):
         state.files[f"/{ocr.TESSDATA_COMMIT}/{name}.traineddata"] = f"{name} data".encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -1253,7 +1294,7 @@ def tessdata_server(monkeypatch):
     monkeypatch.setattr(
         ocr,
         "TESSDATA_SHA256",
-        {n: hashlib.sha256(f"{n} data".encode()).hexdigest() for n in ("eng", "osd", "rus")},
+        {n: hashlib.sha256(f"{n} data".encode()).hexdigest() for n in ("eng", "kaz", "osd", "rus")},
     )
     yield state
     server.shutdown()
@@ -1280,6 +1321,22 @@ def test_only_the_languages_asked_for_and_osd_are_fetched(tmp_path, tessdata_ser
         "eng.traineddata",
         "osd.traineddata",
     ]
+
+
+def test_kazakh_is_fetched_when_asked_for(tmp_path, tessdata_server):
+    ocr.ensure_tessdata(tmp_path, "rus+kaz+eng")
+    assert sorted(h.rsplit("/", 1)[1] for h in tessdata_server.hits) == [
+        "eng.traineddata",
+        "kaz.traineddata",
+        "osd.traineddata",
+        "rus.traineddata",
+    ]
+
+
+def test_kazakh_is_pinned_like_the_others():
+    assert ocr.TESSDATA_SHA256["kaz"] == (
+        "fcc01eed3815a42b9c6321c4c9d3606f39b166cbf95ade98b7d8d12063eae53d"
+    )
 
 
 def test_a_download_with_the_wrong_digest_is_discarded(tmp_path, tessdata_server):

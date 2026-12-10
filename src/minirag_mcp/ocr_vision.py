@@ -47,8 +47,8 @@ def available() -> bool:
 
 
 def languages(ocr_lang: str) -> list[str]:
-    """`RAG_OCR_LANG`'s Tesseract languages, as Vision names them."""
-    return [_LANGUAGES[name] for name in ocr_lang.split("+")]
+    """`RAG_OCR_LANG`'s Tesseract languages, as Vision names them; Vision has no Kazakh."""
+    return [_LANGUAGES[name] for name in ocr_lang.split("+") if name in _LANGUAGES]
 
 
 def read_lines(image: Image.Image, turns: int, languages: list[str]) -> list[Line]:
