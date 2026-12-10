@@ -175,6 +175,13 @@ def test_the_default_factory_without_the_extra_says_what_to_install(tmp_path, mo
         default_model_factory(ModelSpec(temperature=1.0, path=tmp_path / "x.gguf"), tmp_path)
 
 
+def test_the_default_factory_refuses_a_systemone_model_it_cannot_serve(tmp_path, monkeypatch):
+    monkeypatch.setattr(model, "available", lambda: True)
+    spec = ModelSpec(None, path=tmp_path / "x.gguf", readout="systemone")
+    with pytest.raises(ModelError, match=r"llama-server.*\[classify\]"):
+        default_model_factory(spec, tmp_path)
+
+
 class _FakeLlama:
     def __init__(self, **kwargs):
         self.kwargs = kwargs

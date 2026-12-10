@@ -586,6 +586,16 @@ def test_a_model_file_that_is_not_there_makes_the_model_unavailable(
     assert labeler.model_problem() == f"the classify model file {missing} does not exist"
 
 
+def test_a_systemone_model_without_a_server_names_the_server_not_the_extra(
+    root, model_factory, monkeypatch
+):
+    monkeypatch.setattr(model, "available", lambda: False)
+    text = TAXONOMY.replace("temperature = 1.0", 'readout = "systemone"')
+    labeler = make_labeler(root, model_factory, text)
+    assert labeler.model_state() == "unavailable"
+    assert labeler.model_problem() == model.SYSTEMONE_NEEDS_SERVER
+
+
 def test_a_failed_load_stays_reported_until_a_load_succeeds(root, model_factory, monkeypatch):
     monkeypatch.setattr(model, "available", lambda: True)
     present = root.parent / "models" / "fake.gguf"

@@ -1286,7 +1286,8 @@ gets a value.
 |---|---|
 | `path` | A local GGUF file (`~` is expanded). |
 | `repo`, `file`, `revision`, `sha256` | A Hugging Face file; all four are required together. |
-| `temperature` | Required, greater than 0: the model's calibration temperature. |
+| `readout` | How the answer is read: `"letters"` (default) or `"systemone"`, see [A decision model served by llama.cpp](#a-decision-model-served-by-llamacpp). |
+| `temperature` | With `readout = "letters"`: required, greater than 0, the model's calibration temperature. With `"systemone"`: not allowed, since the server calibrates. |
 | `uncertain_below` | In `(0, 1)`, default `0.7`. |
 | `file_name_label` | How the model is told the file name; default `"File name"`. Set it to the corpus language. |
 
@@ -1319,6 +1320,41 @@ moved file, whose new folder's path rules may give other values. A labelling
 failure (no extra, no model file, a failed download) never aborts a sync or
 counts as a failed file: the facet is left unset and the reason is added to the
 job's report.
+
+### A decision model served by llama.cpp
+
+With `readout = "letters"` the model is a chat model, and minirag reads the
+probability of each option letter. In-process, or through `[classify]` with
+`/tokenize` and `/completion`. Some decision models are served by llama.cpp itself
+instead: `llama-server` renders the question with the model's own `systemone`
+template and returns calibrated probabilities per option from `POST /v1/systemone`.
+For those, set `readout = "systemone"`, drop `temperature`, and point `[classify]` at
+the server. There is no in-process path, so without `[classify]` the facet stays unset
+and `status` says so. The served file is checked against the pin through `/props`,
+as for letters.
+
+```toml
+[model]
+readout = "systemone"
+repo = "h2oai/h2o-lightning-4b-gguf"
+file = "h2o-lightning-4b-Q8_0.gguf"
+revision = "61f8d8b7a8c2d84426d0d143ca187f65d235934b"
+sha256 = "4127b2ae7710c3864c21c3d946c316f28a654a53d3a4ba99f383bbcaf2768e81"
+file_name_label = "Имя файла"
+```
+
+`h2o-lightning-4b` (Apache-2.0, Qwen3.5-4B) runs in llama.cpp with its card's settings
+(`ctx-size = 40960`, `parallel = 1`, `kv-unified = false`; the vision projector is
+not needed for text).
+
+On one 709-document Russian corpus with 13 types it was compared with
+`plumb-4b` read through letters, on the same evidence:
+- 697 correct against 689;
+- at p ≥ 0.9, 620 documents with 2 wrong against 586 with 3;
+- the same speed, about 0.75 s a document.
+
+Changing `readout` changes the taxonomy hash, so the next `sync` re-labels every
+document.
 
 ### Writing descriptions: judge by form, not topic
 

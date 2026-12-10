@@ -286,3 +286,35 @@ def test_taxonomy_path_is_under_the_first_root(tmp_path):
         taxonomy_path((tmp_path / "a", tmp_path / "b"))
         == tmp_path / "a" / ".minirag" / "classify.toml"
     )
+
+
+SYSTEMONE = MINIMAL.replace("temperature = 2.07", 'readout = "systemone"')
+
+
+def test_the_readout_defaults_to_letters(tmp_path):
+    assert load_taxonomy(write(tmp_path, MINIMAL)).model.readout == "letters"
+
+
+def test_a_systemone_model_is_calibrated_by_the_server_and_takes_no_temperature(tmp_path):
+    m = load_taxonomy(write(tmp_path, SYSTEMONE)).model
+    assert (m.readout, m.temperature) == ("systemone", None)
+    both = SYSTEMONE.replace('readout = "systemone"', 'readout = "systemone"\ntemperature = 1.0')
+    fails(tmp_path, both, r'model\.temperature: not used with readout = "systemone"')
+
+
+def test_the_letters_readout_still_needs_a_temperature(tmp_path):
+    fails(tmp_path, MINIMAL.replace("temperature = 2.07\n", ""), r"model\.temperature: required")
+
+
+def test_an_unknown_readout_is_named(tmp_path):
+    text = MINIMAL.replace("temperature = 2.07", 'temperature = 2.07\nreadout = "logits"')
+    fails(tmp_path, text, r"model\.readout: must be one of letters, systemone")
+
+
+def test_a_letters_taxonomy_keeps_the_hash_it_had_before_readout_existed(tmp_path):
+    """A changed hash relabels every document of every corpus on upgrade."""
+    before = "0d63084c331ce1d67f3864db54c3a83fddec497cf89480938d021be59de587ec"
+    assert load_taxonomy(write(tmp_path, MINIMAL)).hash == before
+    explicit = MINIMAL.replace("temperature = 2.07", 'temperature = 2.07\nreadout = "letters"')
+    assert load_taxonomy(write(tmp_path, explicit)).hash == before
+    assert load_taxonomy(write(tmp_path, SYSTEMONE)).hash != before
