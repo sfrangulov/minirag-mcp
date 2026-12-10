@@ -26,6 +26,11 @@ INSTALL_HINT = (
     "(or pip install 'minirag-mcp[classify]')"
 )
 
+SYSTEMONE_NEEDS_SERVER = (
+    'readout = "systemone" is answered by llama-server, not in-process: set [classify] '
+    "in indexes.toml (or CLASSIFY_URL and CLASSIFY_MODEL)"
+)
+
 LETTERS = "ABCDEFGHIJKLMNOP"
 N_CTX = 8192
 MAX_EVIDENCE_CHARS = 6000
@@ -272,6 +277,9 @@ class LlamaChoiceModel:
 
 
 def default_model_factory(spec: ModelSpec, cache_dir: Path) -> ChoiceModel:
+    if spec.readout == "systemone":
+        raise ModelError(SYSTEMONE_NEEDS_SERVER)
     if not available():
         raise ModelError(INSTALL_HINT)
+    assert spec.temperature is not None, "the letters readout always has a temperature"
     return LlamaChoiceModel(resolve_model_file(spec, cache_dir), spec.temperature)

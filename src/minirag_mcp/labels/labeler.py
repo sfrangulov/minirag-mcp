@@ -236,9 +236,11 @@ class Labeler:
         it fails."""
         if not any(f.needs_model for f in self.taxonomy.facets):
             return None
+        spec = self.taxonomy.model
+        if self._needs_extra and spec is not None and spec.readout == "systemone":
+            return _model.SYSTEMONE_NEEDS_SERVER
         if self._needs_extra and not _model.available():
             return INSTALL_HINT
-        spec = self.taxonomy.model
         if self._needs_extra and spec is not None and spec.path is not None:
             # stat(), not exists()/is_file(): from Python 3.14 those return False on a
             # PermissionError, so an unreadable folder would be reported as a missing file.

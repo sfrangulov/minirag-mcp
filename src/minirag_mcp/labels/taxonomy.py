@@ -46,9 +46,13 @@ class Facet:
         return tuple(v.id for v in self.values)
 
 
+READOUTS = ("letters", "systemone")
+
+
 @dataclass(frozen=True)
 class ModelSpec:
-    temperature: float
+    # None exactly when readout is "systemone": the server calibrates its own answers.
+    temperature: float | None
     path: Path | None = None
     repo: str | None = None
     file: str | None = None
@@ -56,6 +60,7 @@ class ModelSpec:
     sha256: str | None = None
     uncertain_below: float = 0.7
     file_name_label: str = DEFAULT_FILE_NAME_LABEL
+    readout: str = "letters"
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,10 @@ class Taxonomy:
                 "file_name_label": self.model.file_name_label,
             },
         }
+        # Only a non-default readout enters the hash: a hash that changed on upgrade would
+        # relabel every document of every corpus written before the key existed.
+        if self.model is not None and self.model.readout != "letters":
+            canonical["model"]["readout"] = self.model.readout
         blob = json.dumps(canonical, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -205,10 +214,10 @@ def _parse_model(raw: Any) -> ModelSpec:
     table = _table(raw, key)
     _reject_unknown(
         table,
-        {"path", *_PINNED, "temperature", "uncertain_below", "file_name_label"},
+        {"path", *_PINNED, "temperature", "uncertain_below", "file_name_label", "readout"},
         key,
     )
-    for name in ("path", *_PINNED, "file_name_label"):
+    for name in ("path", *_PINNED, "file_name_label", "readout"):
         if name in table and (not isinstance(table[name], str) or not table[name].strip()):
             raise TaxonomyError(f"{key}.{name}: must be a non-empty string")
 
@@ -223,11 +232,22 @@ def _parse_model(raw: Any) -> ModelSpec:
         if missing:
             raise TaxonomyError(f"model.{missing[0]}: a pinned download needs {', '.join(_PINNED)}")
 
-    if "temperature" not in table:
-        raise TaxonomyError("model.temperature: required")
-    temperature = _number(table, "temperature", key)
-    if temperature <= 0:
-        raise TaxonomyError("model.temperature: must be greater than 0")
+    readout = table.get("readout", "letters")
+    if readout not in READOUTS:
+        raise TaxonomyError(f"model.readout: must be one of {', '.join(READOUTS)}")
+    temperature = None
+    if readout == "systemone":
+        if "temperature" in table:
+            raise TaxonomyError(
+                'model.temperature: not used with readout = "systemone", whose server '
+                "calibrates its own answers"
+            )
+    else:
+        if "temperature" not in table:
+            raise TaxonomyError("model.temperature: required")
+        temperature = _number(table, "temperature", key)
+        if temperature <= 0:
+            raise TaxonomyError("model.temperature: must be greater than 0")
 
     uncertain_below = 0.7
     if "uncertain_below" in table:
@@ -251,6 +271,7 @@ def _parse_model(raw: Any) -> ModelSpec:
         sha256=table.get("sha256"),
         uncertain_below=uncertain_below,
         file_name_label=table.get("file_name_label", DEFAULT_FILE_NAME_LABEL),
+        readout=readout,
     )
 
 
