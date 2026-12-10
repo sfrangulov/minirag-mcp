@@ -763,6 +763,29 @@ def test_a_page_at_or_above_the_threshold_keeps_tesseracts_own_text(
 
 
 @pytest.mark.parametrize("how", ["image", "pdf"])
+def test_an_account_tesseract_read_with_cyrillic_look_alikes_is_put_right(
+    fake_tess, vision, monkeypatch, cfg, tmp_path, how
+):
+    fake_tess.texts = [_reading("ИИК К286125КZТ5004100100\nБИН 2О114lОО5678", 95)]
+    text, engine = _read_one_page(how, monkeypatch, cfg, tmp_path)
+    assert (text, engine) == ("ИИК KZ86125KZT5004100100\nБИН 201141005678", ocr.ENGINE_TESSERACT)
+
+
+@pytest.mark.parametrize("how", ["image", "pdf"])
+def test_an_account_in_visions_reading_is_put_right_too(
+    fake_tess, vision, monkeypatch, cfg, tmp_path, how
+):
+    fake_tess.texts = [_UNSURE]
+    vision.lines = [
+        ocr.Line((9, 8, 302, 42), "Договор поставки"),
+        ocr.Line((8, 58, 305, 92), "ИИК К286 125К ZТ50 0410 0100"),
+    ]
+    text, engine = _read_one_page(how, monkeypatch, cfg, tmp_path)
+    assert text == "Договор поставки\nИИК KZ86 125K ZT50 0410 0100"
+    assert engine == ocr.ENGINE_TESSERACT_VISION
+
+
+@pytest.mark.parametrize("how", ["image", "pdf"])
 def test_without_vision_an_unsure_page_keeps_tesseracts_text(
     fake_tess, vision, monkeypatch, cfg, tmp_path, how
 ):

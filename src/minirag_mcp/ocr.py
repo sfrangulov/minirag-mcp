@@ -23,7 +23,7 @@ import requests
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LTTextContainer
 
-from minirag_mcp import ocr_vision
+from minirag_mcp import ids, ocr_vision
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -199,8 +199,19 @@ def _read(
 
     A page Tesseract is unsure of is read again by Vision where Vision exists, and the
     two readings are spliced. A page Vision fails on keeps Tesseract's text: the file
-    never fails because of the second reader, and the warning is how that shows.
+    never fails because of the second reader, and the warning is how that shows. Either
+    way, bank and tax ids broken by look-alike letters are put right (`ids`).
     """
+    text, second = _read_both(image, config, path, dpi=dpi, page=page)
+    text, fixed = ids.fix(text)
+    if fixed:
+        logger.info("ocr: %s page %d: %d id(s) put right", path, page, fixed)
+    return text, second
+
+
+def _read_both(
+    image: Image.Image, config: Config, path: Path, *, dpi: int | None, page: int
+) -> tuple[str, bool]:
     recognized = _recognize(image, config, path, dpi=dpi)
     if recognized.confidence >= config.ocr_second_reader_below / 100 or not ocr_vision.available():
         return recognized.text, False

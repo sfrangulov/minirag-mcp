@@ -1119,6 +1119,20 @@ What the extra changes:
   count), and `RAG_OCR_SECOND_READER_BELOW=0` turns the second reader off. A page
   Vision fails on keeps Tesseract's text and logs a warning naming the file and
   page.
+- **Bank and tax ids broken by look-alike letters are put right.** OCR of Russian
+  and Kazakh pages reads the Latin letters of an IBAN as their Cyrillic twins and
+  the Z of KZ as 2, while it mostly gets the digits right. In recognized text only,
+  an IBAN of any country of the SWIFT registry, and after its label on the same
+  line a SWIFT/BIC code, a Kazakh BIN or IIN or a Russian INN, is rewritten through
+  one fixed table per position (a Cyrillic twin becomes its Latin letter where a
+  letter may stand, О or l a digit where only a digit may) and kept only if the
+  IBAN's mod 97 or the number's check digits then pass. A BIC has no check digit,
+  so only its shape and country are checked. Nothing is guessed: an id that is
+  already valid, or that no such rewrite makes valid, stays as it was read. On
+  synthetic Kazakh invoices this took Tesseract's exact IBANs from 23 to 42 of 60
+  pages, and on real scans from 10 to 14 of 20 accounts. A document indexed before
+  2.0.0a5 keeps the text it was read with until its file changes or is ingested
+  again.
 - **Image files become documents.** `.png` `.jpg` `.jpeg` `.tiff` `.tif` `.bmp`
   `.webp` join the scan whitelist, titled from the filename by the same rules as
   everything else. A multi-page TIFF — what a scanner or a fax gateway writes —
