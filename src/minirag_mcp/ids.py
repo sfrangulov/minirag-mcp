@@ -10,13 +10,14 @@ only if it is valid:
 
 - IBAN of every country of the SWIFT IBAN registry (release 101): length, letters and
   digits where the country has them, mod 97. Found anywhere in the text.
-- After a label on the same line, the first word that may be one:
-  - SWIFT/BIC and the Kazakh BIK (БИК, БСК, BIC, SWIFT): shape and an ISO country. With
-    no check digit, only a word that mixes Latin letters or digits with Cyrillic twins is
-    touched, and a Cyrillic О or І that may be a digit leaves the word as it is;
-  - the Kazakh BIN and IIN (БИН, ИИН, БСН, ЖСН): check digit, month and the digit that
-    says BIN or IIN;
-  - the Russian INN (ИНН, INN): 10 or 12 digits with their check digits.
+- SWIFT/BIC and the Kazakh BIK after their label on the same line (БИК, БСК, BIC,
+  SWIFT), the first word that may be one: shape and an ISO country. With no check digit,
+  only a word that mixes Latin letters or digits with Cyrillic twins is touched, and a
+  Cyrillic О or І that may be a digit leaves the word as it is.
+
+BINs, IINs and INNs are left alone: their checks (mod 11, mod 10) would let a wrong
+rewrite through one time in ten, and in real OCR text not one labelled BIN or INN was
+ever rewritten.
 
 A valid id, and one that no rewrite makes valid, is left as it was; spaces between its
 characters stay.
@@ -68,11 +69,7 @@ _DIGITS = frozenset("0123456789")
 _TWINS = "".join(_LATIN)
 _HEAD = re.compile(rf"(?<![^\W_])[A-Z{_TWINS}][A-Z27{_TWINS}]")
 _WORD = re.compile(r"[^\W_]+")
-_LABELS = {
-    "bic": ["БИК", "БСК", "BIC", "SWIFT"],
-    "kz": ["БИН", "ИИН", "БСН", "ЖСН", "BIN", "IIN"],
-    "inn": ["ИНН", "INN"],
-}
+_LABELS = {"bic": ["БИК", "БСК", "BIC", "SWIFT"]}
 
 
 def _fold(text: str) -> str:
@@ -184,57 +181,16 @@ def _labeled(text: str) -> tuple[str, int]:
 
 
 def _may_be(kind: str, word: str) -> bool:
-    """Whether word is what a label of kind is followed by, broken or not; other words
-    are passed over."""
-    if kind == "bic":
-        return all(c in _UPPER or c in _DIGITS or c in _LATIN for c in word) and any(
-            c.isascii() for c in word
-        )
-    return all(c in _DIGITS or c in _DIGIT for c in word) and any(c in _DIGITS for c in word)
+    """Whether word is what a BIC label is followed by, broken or not; other words are
+    passed over."""
+    return all(c in _UPPER or c in _DIGITS or c in _LATIN for c in word) and any(
+        c.isascii() for c in word
+    )
 
 
 def _check(kind: str, word: str) -> str | None:
-    """The word put right, or None if no rewrite makes it a valid id of kind."""
-    if kind == "bic":
-        if len(word) not in (8, 11):
-            return None
-        bic = _put(word, "aaaaaz" + "c" * (len(word) - 6), either=_SURE)
-        return bic if bic and bic[4:6] in COUNTRIES else None
-    digits = _put(word, "n" * len(word))
-    if digits is None:
+    """The word put right, or None if no rewrite makes it a valid BIC."""
+    if len(word) not in (8, 11):
         return None
-    ok = _kz(digits) if kind == "kz" else _inn(digits)
-    return digits if ok else None
-
-
-def _kz(d: str) -> bool:
-    """A Kazakh BIN (YYMM, 4-6 for the kind of body, 0-3 for its unit) or IIN (YYMMDD,
-    then 0-6 for the century and sex), with its check digit."""
-    if len(d) != 12 or not "01" <= d[2:4] <= "12":
-        return False
-    if d[4] in "456":
-        if d[5] not in "0123":
-            return False
-    elif not ("01" <= d[4:6] <= "31" and d[6] in "0123456"):
-        return False
-    digits = [int(c) for c in d]
-    s = sum(x * w for x, w in zip(digits, range(1, 12), strict=False)) % 11
-    if s == 10:
-        second = (3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2)
-        s = sum(x * w for x, w in zip(digits, second, strict=False)) % 11
-    return s != 10 and s == digits[11]
-
-
-def _inn(d: str) -> bool:
-    """A Russian INN: 10 digits with one check digit, or 12 with two."""
-
-    def check(weights: tuple[int, ...]) -> str:
-        return str(sum(int(x) * w for x, w in zip(d, weights, strict=False)) % 11 % 10)
-
-    if len(d) == 10:
-        return d[9] == check((2, 4, 10, 3, 5, 9, 4, 6, 8))
-    if len(d) == 12:
-        return d[10] == check((7, 2, 4, 10, 3, 5, 9, 4, 6, 8)) and d[11] == check(
-            (3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
-        )
-    return False
+    bic = _put(word, "aaaaaz" + "c" * (len(word) - 6), either=_SURE)
+    return bic if bic and bic[4:6] in COUNTRIES else None

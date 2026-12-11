@@ -768,7 +768,7 @@ def test_an_account_tesseract_read_with_cyrillic_look_alikes_is_put_right(
 ):
     fake_tess.texts = [_reading("ИИК К286125КZТ5004100100\nБИН 2О114lОО5678", 95)]
     text, engine = _read_one_page(how, monkeypatch, cfg, tmp_path)
-    assert (text, engine) == ("ИИК KZ86125KZT5004100100\nБИН 201141005678", ocr.ENGINE_TESSERACT)
+    assert (text, engine) == ("ИИК KZ86125KZT5004100100\nБИН 2О114lОО5678", ocr.ENGINE_TESSERACT)
 
 
 @pytest.mark.parametrize("how", ["image", "pdf"])
