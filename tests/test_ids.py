@@ -121,55 +121,22 @@ def test_a_bic_that_cannot_be_proved_is_left_as_it_is(text):
 
 
 @pytest.mark.parametrize(
-    ("ocr", "right"),
-    [
-        ("БИН 2О114lОО5678", "БИН 201141005678"),
-        ("БСН/ЖСН: О9О56ООО77lЗ", "БСН/ЖСН: 090560007713"),
-        ("ИИН 85О7l43ООl27", "ИИН 850714300127"),
-        ("БИН 2О114llОl8О4", "БИН 201141101804"),  # the first weighting gives 10
-        ("ИНН 54Обl2З45О", "ИНН 5406123450"),
-        ("ИНН/КПП 54Обl2З45О/54О6О1ООl", "ИНН/КПП 5406123450/54О6О1ООl"),  # КПП has no check
-        ("ИНН 77lОЗОlО4ОО2", "ИНН 771030104002"),
-        ("ИНН ООО «Альфа» 54Обl2З45О", "ИНН ООО «Альфа» 5406123450"),  # words passed over
-    ],
-)
-def test_a_tax_id_after_its_label_is_put_right(ocr, right):
-    assert fix(ocr) == (right, 1)
-
-
-@pytest.mark.parametrize(
     "text",
     [
-        "БИН 2О114lОО5679",
-        "ИИН 85О7l43ООl28",
-        "ИНН 54Обl2З45l",
-        "ИНН 77lОЗОlО4ОО3",
-        # the check digit passes, the number cannot be: month 13, seventh digit 7 (neither
-        # BIN nor IIN), century digit 9, day 32
-        "БИН 2О134lОО5675",
-        "БИН 2О1147ОО567О",
-        "ИИН 85О7l49ООl25",
-        "ИИН 85О7323ООl25",
-        "БИН 2О11 4lОО 5678",  # spaces inside
-        "2О114lОО5678",  # no label
-        "ROBIN 2О114lОО5678",  # a word that ends in a label is not one
-        "БИН 201141005678",  # already right
+        "БИН 2О114lОО5678",
+        "БСН/ЖСН: О9О56ООО77lЗ",
+        "ИИН 85О7l43ООl27",
+        "ИНН 54Обl2З45О",
+        "ИНН/КПП 54Обl2З45О/54О6О1ООl",
+        "ИНН ООО «Альфа» 54Обl2З45О",
+        "БИН 201141005678",
+        "ИНН 5406123450",
     ],
 )
-def test_a_tax_id_that_cannot_be_proved_is_left_as_it_is(text):
+def test_bins_iins_and_inns_are_left_as_they_are(text):
+    """Their checks (mod 11, then mod 10) would let a wrong rewrite through one time in
+    ten, and in real OCR text no labelled BIN or INN had a look-alike letter in it."""
     assert fix(text) == (text, 0)
-
-
-@pytest.mark.parametrize(
-    "good",
-    ["201141005678", "090560007713", "850714300127", "921202405555", "5406123450", "771030104002"],
-)
-def test_no_wrong_check_digit_is_ever_put_right(good):
-    label = "ИНН" if len(good) == 10 or good.startswith("77") else "БИН"
-    for d in "0123456789":
-        if d != good[-1]:
-            text = f"{label} " + (good[:-1] + d).replace("0", "О").replace("1", "l")
-            assert fix(text) == (text, 0)
 
 
 def test_kazakh_and_russian_words_are_left_as_they_are():
