@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from minirag_mcp import ocr
+from minirag_mcp import ocr, progress
 from minirag_mcp.chunker import SCHEME_VERSION, Chunk, chunk_markdown, estimate_tokens
 from minirag_mcp.config import Config
 from minirag_mcp.ingest import ignore, pages, tables
@@ -309,8 +309,10 @@ class Pipeline:
         page_starts: pages.PageStarts = (),
     ) -> PreparedDocument:
         """Chunk, page-map and embed `markdown`. Reads neither the store nor the labels."""
+        progress.mark()
         chunks = self._chunk(markdown, source=source, title=title, seed_title=seed_title)
         chunk_pages = pages.chunk_pages(markdown, page_starts, chunks)
+        progress.mark()
         vectors = self.embedder.embed_documents([c.text for c in chunks])
         return PreparedDocument(
             source=source,

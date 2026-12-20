@@ -590,3 +590,13 @@ def test_struck_docx_text_is_still_found_by_keyword_search(pipe):
     payload = run_query(store, p.embedder, p.config, "OLDCLAUSE")
     assert payload["sources"][0]["source"] == str(struck)
     assert "OLDCLAUSE" in payload["results"][0]["text"]
+
+
+def test_preparing_a_document_marks_progress_between_its_steps(
+    tmp_path, fake_embedder, progress_marks
+):
+    """Reading, chunking and embedding each get the whole of a sync's time limit."""
+    pipeline = Pipeline(None, fake_embedder, load_config({"BASE_DIR": str(tmp_path)}, cwd=tmp_path))
+    (tmp_path / "a.md").write_text("# A\n\nSome text about a topic.")
+    pipeline.prepare_file(tmp_path / "a.md")
+    assert len(progress_marks) == 2

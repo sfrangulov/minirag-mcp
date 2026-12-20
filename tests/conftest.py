@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import ipaddress
 import json
@@ -12,6 +13,7 @@ import re
 import socket
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,7 +30,7 @@ from tokenizers.processors import TemplateProcessing
 
 import minirag_mcp.embedder as embedder_mod
 from index_helpers import IndexesFile, make_indexes_file
-from minirag_mcp import ocr, ocr_vision, parallel, security
+from minirag_mcp import ocr, ocr_vision, parallel, progress, security
 from minirag_mcp.chunker import SCHEME_VERSION
 from minirag_mcp.config import Config
 from minirag_mcp.identity import (
@@ -466,6 +468,14 @@ def model_factory() -> FakeModelFactory:
 
 
 @pytest.fixture
+def progress_marks(monkeypatch) -> list[None]:
+    """One entry per `progress.mark` made in this process."""
+    marks: list[None] = []
+    monkeypatch.setattr(progress, "_on_mark", lambda: marks.append(None))
+    return marks
+
+
+@pytest.fixture
 def inline_workers(monkeypatch) -> list[int]:
     """`parallel.prepare_files` in this process, one path at a time as it is read: a
     preparer built once from a pickled copy of the factory, as a worker builds its own,
@@ -478,7 +488,7 @@ def inline_workers(monkeypatch) -> list[int]:
         for path in paths:
             yield parallel.prepare_one(preparer, path)
 
-    def prepare_files(make_preparer, paths, *, workers, on_event=None):
+    def prepare_files(make_preparer, paths, *, workers, file_timeout=None, on_event=None):
         calls.append(workers)
         return prepared(pickle.dumps(make_preparer), list(paths))
 
@@ -620,7 +630,8 @@ class _LlamaHandler(BaseHTTPRequestHandler):
         )
         route = parts.path
         if llama.delay:
-            time.sleep(llama.delay)
+            with llama.serving(route):
+                time.sleep(llama.delay)
         if route in llama.fail:
             status, text = llama.fail[route]
             self._send(status, text.encode("utf-8"), "text/plain")
@@ -705,9 +716,23 @@ class FakeLlama:
         self.token_count: int | None = None
         self.split_letters = False
         self.delay = 0.0  # seconds every reply waits
+        self.most_at_once: Counter[str] = Counter()  # per route, while a delay is set
+        self._now: Counter[str] = Counter()
+        self._counting = threading.Lock()
 
     def url(self, path: str = "") -> str:
         return f"http://127.0.0.1:{self.port}{path}"
+
+    @contextlib.contextmanager
+    def serving(self, route: str):
+        with self._counting:
+            self._now[route] += 1
+            self.most_at_once[route] = max(self.most_at_once[route], self._now[route])
+        try:
+            yield
+        finally:
+            with self._counting:
+                self._now[route] -= 1
 
 
 @pytest.fixture

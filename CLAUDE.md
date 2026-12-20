@@ -116,6 +116,7 @@ src/minirag_mcp/
   rebuild.py          re-embed or re-ingest into <db>.next, then swap
   endpoints.py        llama.cpp embeddings and rerank clients
   parallel.py         sync's worker processes and batched writes
+  progress.py         the marks a file leaves while it is read, for RAG_FILE_TIMEOUT
 ```
 
 Two ways to run the server, both over the registry. `minirag-mcp serve` is streamable

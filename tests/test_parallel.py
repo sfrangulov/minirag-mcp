@@ -5,6 +5,7 @@ import os
 import pickle
 import re
 import sys
+import time
 from functools import partial
 from types import SimpleNamespace
 
@@ -16,7 +17,15 @@ from minirag_mcp.embedder import E5_LARGE, Embedder
 from minirag_mcp.endpoints import EmbeddingEndpoint, Endpoint, EndpointError
 from minirag_mcp.ingest.pipeline import Pipeline
 from minirag_mcp.store import DOCUMENT_TABLE, SIGNATURE_TABLE, ChunkRecord, IndexBusyError, Store
-from parallel_helpers import SLOW_ROUTER, Preparer, Unloadable, broken_factory
+from parallel_helpers import (
+    HANG_SECONDS,
+    SLOW_ROUTER,
+    EndpointPreparer,
+    Preparer,
+    StallingPreparer,
+    Unloadable,
+    broken_factory,
+)
 
 GiB = 2**30
 
@@ -186,6 +195,33 @@ def test_a_worker_that_dies_fails_only_its_own_file(paths):
     assert all(g.document == f"text {int(n[:2])}" for n, g in got.items() if n != "07.md")
 
 
+def test_a_file_that_makes_no_progress_is_stopped_and_fails_alone(paths, tmp_path):
+    """One PDF kept a worker spinning for 15 minutes and more: the sync never ended, and
+    killing the worker by hand only had the same file hang the next one."""
+    started = tmp_path / "started"
+    make = partial(StallingPreparer, str(started), hang_on="07.md")
+    got = by_name(parallel.prepare_files(make, paths, workers=2, file_timeout=1))
+    assert sorted(got) == [p.name for p in paths]
+    assert got["07.md"].error == parallel.WORKER_STALLED.format(limit=1)
+    assert all(g.document == f"text {int(n[:2])}" for n, g in got.items() if n != "07.md")
+    assert started.read_text().split().count("07.md") == 1
+
+
+def test_a_slow_file_that_keeps_making_progress_is_not_stopped(paths, tmp_path):
+    make = partial(StallingPreparer, str(tmp_path / "started"), slow_on="00.md")
+    got = list(parallel.prepare_files(make, paths[:2], workers=2, file_timeout=0.8))
+    assert [g.error for g in got] == [None, None]
+
+
+def test_closing_early_does_not_wait_out_a_hung_file(paths, tmp_path):
+    make = partial(StallingPreparer, str(tmp_path / "started"), hang_on="00.md")
+    began = time.monotonic()
+    with contextlib.closing(parallel.prepare_files(make, paths, workers=2, file_timeout=1)) as got:
+        assert next(got).error is None
+    assert multiprocessing.active_children() == []
+    assert time.monotonic() - began < HANG_SECONDS
+
+
 def test_a_preparer_that_cannot_be_built_fails_each_file_with_its_reason(paths):
     got = list(parallel.prepare_files(broken_factory, paths[:3], workers=2))
     assert [g.error for g in got] == ["no model here"] * 3
@@ -214,6 +250,25 @@ def test_an_endpoint_failure_comes_back_marked(paths):
     got = by_name(parallel.prepare_files(make, paths[:4], workers=2))
     assert {n for n, g in got.items() if g.endpoint_failed} == {"02.md"}
     assert (got["02.md"].document, got["02.md"].error) == (None, SLOW_ROUTER)
+
+
+def test_the_workers_of_a_sync_ask_the_embedding_endpoint_one_at_a_time(paths, fake_llama):
+    """llama.cpp's server does not serve its queue in order: with two or more clients
+    posting without a pause, one request waited as long as they went on (25.7 s of a 24 s
+    load), and in a long sync that is past the 120 s timeout, whatever the file's size."""
+    fake_llama.delay = 0.05
+    make = partial(EndpointPreparer, fake_llama.url("/v1/embeddings"))
+    got = list(parallel.prepare_files(make, paths[:8], workers=3))
+    assert [g.document for g in got] == ["40"] * 8
+    assert len(fake_llama.requests) == 16
+    assert fake_llama.most_at_once["/v1/embeddings"] == 1
+
+
+def test_a_failed_embedding_request_gives_up_its_turn(paths, fake_llama):
+    fake_llama.fail["/v1/embeddings"] = (500, "boom")
+    make = partial(EndpointPreparer, fake_llama.url("/v1/embeddings"))
+    got = list(parallel.prepare_files(make, paths[:4], workers=2))
+    assert len(got) == 4 and all(g.endpoint_failed for g in got)
 
 
 def test_worker_pipeline_prepares_like_the_parent(tmp_path, fake_embedder):

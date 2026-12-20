@@ -384,7 +384,7 @@ same default:
 |---|---|
 | `model`, `db`, `token_budget` | `MODEL_NAME`, `DB_PATH`, `CHUNK_TOKEN_BUDGET` |
 | `max_file_size`, `allow_private_urls` | `MAX_FILE_SIZE`, `ALLOW_PRIVATE_URLS` |
-| `fts_language`, `hybrid_weight`, `document_weight`, `rerank_top`, `grouping`, `max_distance`, `max_files`, `sync_workers`, `max_table_rows`, `exclude`, `ocr_lang`, `ocr_min_chars_per_page`, `ocr_second_reader_below` | the name in capitals after `RAG_`: `RAG_FTS_LANGUAGE`, `RAG_HYBRID_WEIGHT`, … |
+| `fts_language`, `hybrid_weight`, `document_weight`, `rerank_top`, `grouping`, `max_distance`, `max_files`, `sync_workers`, `file_timeout`, `max_table_rows`, `exclude`, `ocr_lang`, `ocr_min_chars_per_page`, `ocr_second_reader_below` | the name in capitals after `RAG_`: `RAG_FTS_LANGUAGE`, `RAG_HYBRID_WEIGHT`, … |
 
 `exclude` is a list (`exclude = ["drafts/", "*.tmp.docx"]`) where `RAG_EXCLUDE` joins the
 patterns with `;`. Paths are absolute or start with `~`, an unknown key is an error that
@@ -583,10 +583,11 @@ endpoint is accepted only for a model whose window minirag knows
   that cannot be reached, leaves labels unset and says why, as a missing model does. With
   an endpoint the `[classify]` extra is not needed.
 
-Many sync workers share one endpoint, and under that load a very large file can run past
-the 120-second embedding timeout and fail; the next sync reads it again. For the first
-build of a large corpus, a moderate `sync_workers` (4, say) and a second sync are worth
-it.
+The workers of one sync send their embedding requests one at a time, 32 texts each.
+llama.cpp's server does not answer its queue in order, and with several clients posting
+without a pause one request can wait until they stop. Other clients of the same server
+take no part in that, so while another sync or a benchmark keeps it busy a request can
+still run past the 120-second timeout and its file fail; the next sync reads it again.
 
 **The llama.cpp router.** One `llama-server` in router mode serves all three, each a
 section of its preset file: the embedding model with `embeddings = true`, the reranker
@@ -2199,6 +2200,7 @@ endpoint tables (see [One server, several indexes](#one-server-several-indexes))
 | `RAG_MAX_DISTANCE` | unset | See [Search Tuning](#search-tuning). |
 | `RAG_MAX_FILES` | unset | See [Search Tuning](#search-tuning). |
 | `RAG_SYNC_WORKERS` | physical cores - 1, within memory | Worker processes a sync parses, chunks and embeds in; the sync process writes their rows in batches. Unset, the count is also held to half of the machine's memory, counting about 1.5 GB per worker plus the embedding model when it runs in-process (each worker loads its own copy: about 3.3 GB with multilingual-e5-large); where the memory cannot be read, an in-process model holds it to 2. A sync runs at most one worker per 4 files it reads, so one with fewer than 8 stays in one process. Set, an integer from 1 to 256. The count is per index (`sync_workers` in `indexes.toml`), and each index's pool is sized against the whole machine, so one server process runs one pool at a time: a sync of another index started meanwhile waits for it before its own workers start, and `sync_status` says so in `waiting`. A `minirag-mcp sync` in a terminal is a process of its own and never waits. With an embedding endpoint the workers load no model, and they never fall back to one (see [Model endpoints](#model-endpoints)). |
+| `RAG_FILE_TIMEOUT` | `900` (15 minutes) | Seconds a file may go without progress in a sync's worker process before the worker is stopped: the file fails with that reason, the others go on, and the next sync tries it again. Progress is a recognized page, a batch of vectors, or a step from reading to chunking to embedding, so a long scan that keeps moving is never stopped. `0` sets no limit. A sync that stays in one process (fewer than 8 files to read) has no worker to stop, so there the limit does not apply; exclude a file that hangs it (see [Excluding files](#excluding-files)). |
 | `RAG_FTS_LANGUAGE` | `English` | Stemmer for keyword (BM25) search: one of Arabic, Danish, Dutch, English, Finnish, French, German, Greek, Hungarian, Italian, Norwegian, Portuguese, Romanian, Russian, Spanish, Swedish, Tamil, Turkish (any case). The English stemmer leaves other alphabets untouched, so on a Russian corpus «договор» and «договорами» are different words; with `Russian` they are one, and English words stop being stemmed. Changing it rebuilds the keyword index the next time the index is opened, with no re-embedding (under a second for 165,000 chunks); `status` reports `ftsLanguage`, and `ftsWarning` if that rebuild could not be written. Two processes opening one index with different values rebuild it back and forth. On a 60-question test over 800 real Russian documents, `Russian` raised top-5 hits from 38 to 44. |
 | `RAG_OCR_LANG` | `rus+eng` | Recognition languages for the `[ocr]` extra, in Tesseract's spelling: `rus`, `kaz`, `eng`, or several joined by `+` (`rus+kaz+eng` for Kazakhstan's documents). Only these are pinned and downloaded, so any other value is an error that names the accepted ones. The 1.x values still work: `eslav` means `rus+eng` and `en` means `eng`. See [OCR](#ocr-for-scanned-documents). |
 | `RAG_OCR_MIN_CHARS_PER_PAGE` | `25` | A PDF page whose text layer holds fewer characters than this is treated as a scan and sent to OCR. `0` disables the check, so no page is ever OCRed and a PDF is only ever taken as converted. See [OCR](#ocr-for-scanned-documents). |
@@ -2331,6 +2333,14 @@ remove the rest, delete their entries with
 `BASE_DIRS`. `list_files` (and `minirag-mcp list`, as a warning) names the same
 folders under `unlistedFolders`, and lists what is indexed under them with the
 state `unlisted` rather than leaving it out.
+
+**`list_files` shows a `readError`, and every sync fails on that file.**
+The file's timestamp changed and it could not be read to see what changed. The usual
+cause is a OneDrive or iCloud file that was edited on another machine and is online-only
+here, in a background process that is not allowed to download it ("Resource deadlock
+avoided"). The file counts as one failed item, stays searchable as it was indexed, and
+does not hold up the other files. Make it available offline ("Always keep on this
+device"), or run `minirag-mcp sync` from a terminal, then sync again.
 
 **`status` reports `staleChunkCount` above zero.**
 Those chunks were cut by an older chunking scheme: their boundaries follow the

@@ -1043,6 +1043,7 @@ def list_payload(
             "chunkCount": st.chunk_count,
             "ocrEngine": st.ocr_engine,
             **_fields_of(by_source.get(st.source)),
+            **({"readError": st.read_error} if st.read_error else {}),
             **({"lastSyncError": failed[st.source]} if st.source in failed else {}),
         }
         for st in states

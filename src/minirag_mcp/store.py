@@ -7,7 +7,7 @@ import statistics
 import warnings
 from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import NamedTuple
@@ -39,6 +39,9 @@ FTS_COLUMNS = ("text", "title")
 # back, and without a record a changed RAG_FTS_LANGUAGE could not be told from an old one.
 FTS_LANGUAGE_FILENAME = ".fts-language"
 _LIST_LIMIT = 2**31 - 1  # LanceDB scalar queries default to limit 10 — always set explicitly
+# How long a replaced version of a table keeps its files: far past any read begun on it,
+# since every read starts on the latest version. LanceDB's own default is seven days.
+VERSION_RETENTION = timedelta(hours=1)
 RRF_K = 60  # standard RRF damping constant
 GAP_FACTOR = 2.0  # relevance_cutoff boundary must exceed mean gap by this factor
 # Largest top_k the query interfaces will pass down. `search` fetches a multiple of
@@ -455,6 +458,12 @@ def _write_fts_language(db_path: Path, language: str) -> None:
         )
 
 
+def _has_old_versions(table) -> bool:
+    # LanceDB gives a version's time as local time without a zone.
+    oldest = datetime.now() - VERSION_RETENTION
+    return any(v["timestamp"] < oldest for v in table.list_versions()[:-1])
+
+
 class Store:
     def __init__(self, db_path: Path, dim: int, fts_language: str = DEFAULT_FTS_LANGUAGE):
         try:
@@ -710,7 +719,9 @@ class Store:
         are searched by brute force, scored with statistics that depend on how the rows
         happen to be split into data fragments, and returned out of score order — and
         every ingest writes a fragment of its own, while the FTS indexes are built on the
-        empty table. `optimize` also compacts those fragments.
+        empty table. `optimize` also compacts those fragments, and drops the versions older
+        than VERSION_RETENTION with the files only they hold. A run that folds nothing
+        drops them too: an index that stopped changing would otherwise keep them for good.
         """
         problems = []
         for table, what in (
@@ -723,8 +734,8 @@ class Store:
                 stale = any(
                     table.index_stats(i.name).num_unindexed_rows for i in table.list_indices()
                 )
-                if stale:
-                    table.optimize()
+                if stale or _has_old_versions(table):
+                    table.optimize(cleanup_older_than=VERSION_RETENTION)
             except Exception as e:
                 problems.append(f"could not update the {what} of {self.db_path}: {e}")
         return "; ".join(problems) or None

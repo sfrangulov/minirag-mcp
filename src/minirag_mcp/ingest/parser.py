@@ -532,7 +532,7 @@ def _pdf_with_ocr_fallback(
         # that carries text has answered that.
         return markdown, "", starts
     try:
-        page_texts = ocr.pdf_page_texts(path)
+        page_texts = ocr.pdf_page_texts(path, enough=threshold)
     except Exception as e:
         # pdfminer failing on an exotic PDF must not break the markitdown result that
         # already succeeded, but a silently disabled OCR path must still be visible.

@@ -245,6 +245,13 @@ def test_the_api_key_never_appears_in_a_repr(tmp_path):
     assert "secret" not in repr(Endpoint("http://h", "n", api_key="secret"))
 
 
+def test_file_timeout_has_a_default_and_zero_turns_it_off(tmp_path):
+    assert load_config({}, cwd=tmp_path).file_timeout == 900
+    assert load_config({"RAG_FILE_TIMEOUT": "0"}, cwd=tmp_path).file_timeout == 0
+    with pytest.raises(ConfigError, match="RAG_FILE_TIMEOUT"):
+        load_config({"RAG_FILE_TIMEOUT": "-1"}, cwd=tmp_path)
+
+
 def test_sync_workers_defaults_to_unset(tmp_path):
     assert load_config({}, cwd=tmp_path).sync_workers is None
 

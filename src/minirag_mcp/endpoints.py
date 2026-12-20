@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import requests
+
+from minirag_mcp import progress
+
+if TYPE_CHECKING:
+    from multiprocessing.synchronize import Lock
 
 
 class EndpointError(Exception):
@@ -31,9 +38,35 @@ class Endpoint:
 
 
 EMBED_BATCH = 32
+# Held for each embeddings request; the worker processes of a sync share one lock here.
+# llama.cpp's server does not serve its queue in order: while two clients keep it busy, one
+# request can wait for as long as they go on, past any timeout. Taking turns costs no
+# throughput: one request of EMBED_BATCH texts already fills the server's slots.
+_embed_turn: Lock | None = None
+TURN_POLL_SECONDS = 5.0
 RERANK_TIMEOUT = 10.0
 RERANK_RETRY_SECONDS = 60.0
 _BODY_CHARS = 300
+
+
+def take_turns(lock: Lock) -> None:
+    """Make every embeddings request of this process wait for `lock`, outside the timeout."""
+    global _embed_turn
+    _embed_turn = lock
+
+
+@contextlib.contextmanager
+def _turn() -> Iterator[None]:
+    if _embed_turn is None:
+        yield
+        return
+    # The wait is not this file standing still: the request in front has its own timeout.
+    while not _embed_turn.acquire(timeout=TURN_POLL_SECONDS):
+        progress.mark()
+    try:
+        yield
+    finally:
+        _embed_turn.release()
 
 
 def _session() -> requests.Session:
@@ -133,7 +166,9 @@ class EmbeddingEndpoint(_Client):
 
     def _embed_batch(self, batch: list[str], timeout: float | None) -> list[list[float]]:
         url = self.endpoint.url
-        reply = self._post({"input": batch}, timeout)
+        with _turn():
+            reply = self._post({"input": batch}, timeout)
+        progress.mark()
         try:
             rows = sorted(reply["data"], key=lambda row: row["index"])
             if [row["index"] for row in rows] != list(range(len(batch))):

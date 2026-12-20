@@ -609,6 +609,11 @@ def create_app(
         sort="date" lists newest first, documents without a date last. Rows
         carry `labels` and `date` when present.
 
+        readError, on a "stale" row, is why the file could not be read to
+        compare it with the index, such as a cloud file this process may not
+        download. A sync fails on that file alone and keeps it as indexed
+        until it can be read.
+
         lastSyncError, on each row the last full sync listed (the most recent
         sync without a path that succeeded), is what that sync said of the
         file: why it failed, or a notice, such as a file type this

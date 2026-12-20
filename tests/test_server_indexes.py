@@ -373,7 +373,7 @@ async def test_a_sync_waiting_for_another_indexs_workers_says_so(make, indexes_f
     monkeypatch.setattr(ocr, "available", lambda: False)
     go = threading.Event()
 
-    def in_this_process(factory, waiting, workers, in_flight):
+    def in_this_process(factory, waiting, workers, in_flight, file_timeout):
         go.wait(SYNC_TIMEOUT_SECONDS)
         preparer = pickle.loads(factory)()
         while waiting:

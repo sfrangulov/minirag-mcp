@@ -19,6 +19,7 @@ from huggingface_hub import hf_hub_download
 # but we construct one directly, so it is declared as a dependency of ours too.
 from tokenizers import Tokenizer
 
+from minirag_mcp import progress
 from minirag_mcp.chunker import DEFAULT_TOKEN_BUDGET, MODEL_MAX_TOKENS
 from minirag_mcp.chunker.tokens import estimate_tokens
 from minirag_mcp.endpoints import EmbeddingEndpoint, EndpointError
@@ -592,8 +593,11 @@ class Embedder:
             ) from e
         if check and not self._checked("in-process"):
             self._check_local(model)
-        raw = model.query_embed(texts) if query else model.embed(texts)
-        return [_unit([float(x) for x in v]) for v in raw], note
+        vectors = []
+        for raw in model.query_embed(texts) if query else model.embed(texts):
+            vectors.append(_unit([float(x) for x in raw]))
+            progress.mark()
+        return vectors, note
 
     def _endpoint_due(self) -> bool:
         with self._state_lock:

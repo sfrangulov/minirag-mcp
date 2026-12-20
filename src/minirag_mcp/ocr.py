@@ -20,10 +20,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import requests
-from pdfminer.high_level import extract_pages
-from pdfminer.layout import LTTextContainer
+from pdfminer.converter import PDFPageAggregator
+from pdfminer.layout import LAParams, LTChar, LTTextContainer
+from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
+from pdfminer.pdfpage import PDFPage
 
-from minirag_mcp import ids, ocr_vision
+from minirag_mcp import ids, ocr_vision, progress
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -81,12 +83,27 @@ def available() -> bool:
     return all(importlib.util.find_spec(mod) is not None for mod in ("tesserocr", "pypdfium2"))
 
 
-def pdf_page_texts(path: Path) -> list[str]:
-    """Text-layer text per page, one pdfminer pass. "" for a page with none."""
+def pdf_page_texts(path: Path, *, enough: int) -> list[str]:
+    """Text-layer text per page, one pdfminer pass. "" for a page with none.
+
+    Only a page with fewer than `enough` characters is laid out, which adds the spaces
+    between its words: pdfminer's layout analysis is at least quadratic in a page's text
+    objects (about 50 minutes for a slide of 12,121 characters placed one by one). Any
+    other page comes back as its characters in the order the file draws them.
+    """
     texts: list[str] = []
-    for layout in extract_pages(str(path)):
-        parts = [el.get_text() for el in layout if isinstance(el, LTTextContainer)]
-        texts.append("".join(parts))
+    resources = PDFResourceManager()
+    device = PDFPageAggregator(resources, laparams=None)
+    interpreter = PDFPageInterpreter(resources, device)
+    with path.open("rb") as fh:
+        for page in PDFPage.get_pages(fh):
+            interpreter.process_page(page)
+            layout = device.get_result()
+            text = "".join(el.get_text() for el in layout if isinstance(el, LTChar))
+            if len(text.strip()) < enough:
+                layout.analyze(LAParams())
+                text = "".join(el.get_text() for el in layout if isinstance(el, LTTextContainer))
+            texts.append(text)
     return texts
 
 
@@ -373,6 +390,7 @@ def ocr_pdf(path: Path, config: Config, pages: Sequence[int]) -> tuple[dict[int,
             out[index], second = _read(image, config, path, dpi=DPI, page=index)
             spliced = spliced or second
             logger.info("ocr: %s page %d -> %d chars", path, index, len(out[index]))
+            progress.mark()
     finally:
         doc.close()
     return out, ENGINE_TESSERACT_VISION if spliced else ENGINE_TESSERACT
@@ -387,6 +405,7 @@ def ocr_image(path: Path, config: Config) -> tuple[str, str]:
     for frame, dpi in _decoded_frames(path):
         text, second = _read(frame, config, path, dpi=dpi, page=frames)
         frames += 1
+        progress.mark()
         spliced = spliced or second
         if text:
             texts.append(text)

@@ -1,9 +1,11 @@
 import os
 from dataclasses import asdict, replace
+from datetime import timedelta
 
 import lancedb.db
 import pytest
 
+import minirag_mcp.store as store_mod
 from minirag_mcp.identity import staging_dir
 from minirag_mcp.lock import sync_lock
 from minirag_mcp.store import (
@@ -707,3 +709,22 @@ def test_ties_are_ranked_the_same_whatever_order_lancedb_returns_them(store, mon
     to_list = LanceQueryBuilder.to_list
     monkeypatch.setattr(LanceQueryBuilder, "to_list", lambda self: to_list(self)[::-1])
     assert ranked() == first
+
+
+def test_update_indices_drops_the_versions_writes_left_behind(store, monkeypatch):
+    """Every ingest leaves a version that keeps the files of the rows it replaced: one real
+    index held 3.4 GB for 421 MB of live rows, and syncs that changed nothing kept them."""
+    for i in range(6):
+        store.replace_source("/a.md", [rec("/a.md", 0, f"text {i}")])
+    store.update_indices()
+    # Younger than the retention, so they stay: a read may still be on one of them.
+    assert len(store._table.list_versions()) > 6
+
+    monkeypatch.setattr(store_mod, "VERSION_RETENTION", timedelta(0))
+    stats = [store._table.index_stats(i.name) for i in store._table.list_indices()]
+    assert {s.num_unindexed_rows for s in stats} == {0}  # nothing to fold, only to drop
+    assert store.update_indices() is None
+    assert len(store._table.list_versions()) == 1
+    assert [c.text for c in store.all_chunks("/a.md")] == ["text 5"]
+    store.update_indices()
+    assert len(store._table.list_versions()) == 1

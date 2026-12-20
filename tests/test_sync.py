@@ -60,6 +60,31 @@ def test_run_sync_ingests_and_deletes(env):
     assert store.get_source(str(root / "a.md")) is None
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a chmod 000 file anyway")
+def test_an_indexed_file_that_changed_and_cannot_be_read_fails_alone(env):
+    """A file edited on another machine comes back online-only under OneDrive or iCloud,
+    and a background process may not be allowed to download it (EDEADLK): reading it to
+    compare its bytes raised out of the diff, and the whole sync was lost with it."""
+    cfg, store, pipeline, root, h = env
+    seed(root)
+    sync(h)
+    a = root / "a.md"
+    before = _records_of(store, str(a))
+    os.utime(a, (1, 1))
+    (root / "new.md").write_text("# New\n\nGamma body text for the corpus.")
+    a.chmod(0)
+    try:
+        counts, errors = sync(h)
+    finally:
+        a.chmod(0o600)
+    assert counts["ingested"] == 1 and counts["failed"] == 1 and counts["skipped"] == 1
+    [error] = errors
+    assert error["source"] == str(a) and "Permission denied" in error["error"]
+    assert _records_of(store, str(a)) == before
+    counts, errors = sync(h)
+    assert counts["failed"] == 0 and errors == []
+
+
 def test_run_sync_collects_per_file_errors(env, monkeypatch):
     cfg, store, pipeline, root, h = env
     seed(root)
