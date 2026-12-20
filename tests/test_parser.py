@@ -604,7 +604,7 @@ def test_pdf_without_ocr_skips_the_second_pdfminer_pass(tmp_path, monkeypatch):
 
     seen = []
 
-    def record(path):
+    def record(path, *, enough):
         seen.append(path)
         return ["", ""]
 
@@ -625,7 +625,7 @@ def test_pdf_without_ocr_still_reads_pages_when_the_converter_found_nothing(tmp_
     from minirag_mcp.ingest import parser
 
     monkeypatch.setattr(ocr, "available", lambda: False)
-    monkeypatch.setattr(ocr, "pdf_page_texts", lambda path: [LONG, ""])
+    monkeypatch.setattr(ocr, "pdf_page_texts", lambda path, *, enough: [LONG, ""])
     doc = parser.parse_file(_pdf(tmp_path, ["", ""]), load_config({}, cwd=tmp_path))
     assert doc.markdown.strip() == ""
     assert doc.ocr_engine == ""
@@ -679,7 +679,7 @@ def test_pdf_markitdown_content_survives_when_pdfminer_diverges(tmp_path, monkey
     from minirag_mcp.ingest import parser
 
     monkeypatch.setattr(ocr, "available", lambda: True)
-    monkeypatch.setattr(ocr, "pdf_page_texts", lambda path: [""])
+    monkeypatch.setattr(ocr, "pdf_page_texts", lambda path, *, enough: [""])
     monkeypatch.setattr(
         ocr, "ocr_pdf", lambda path, config, pages: ({i: "" for i in pages}, ocr.ENGINE_TESSERACT)
     )

@@ -40,11 +40,43 @@ def test_available_needs_tesserocr(monkeypatch):
 
 def test_pdf_page_texts_counts_text_and_blank_pages(tmp_path):
     p = _write(tmp_path, ["first page with plenty of text", "", "third page"])
-    texts = ocr.pdf_page_texts(p)
+    texts = ocr.pdf_page_texts(p, enough=25)
     assert len(texts) == 3
     assert "first page" in texts[0]
     assert texts[1].strip() == ""
     assert "third" in texts[2]
+
+
+def test_pdf_page_texts_lays_out_only_pages_short_of_enough(tmp_path, monkeypatch):
+    """pdfminer's grouping into lines is at least quadratic in a page's text objects: one
+    slide of 12,121 separately placed characters took about 50 minutes, for a count."""
+    from pdfminer.layout import LTLayoutContainer
+
+    laid_out = []
+    real = LTLayoutContainer.group_objects
+
+    def spy(self, laparams, objs):
+        objs = list(objs)
+        laid_out.append(len(objs))
+        return real(self, laparams, objs)
+
+    monkeypatch.setattr(LTLayoutContainer, "group_objects", spy)
+    scattered = [(20 + 11 * (i % 50), 20 + 15 * (i // 50), "x") for i in range(400)]
+    p = _write(tmp_path, [scattered, "a short page"])
+    texts = ocr.pdf_page_texts(p, enough=25)
+    assert texts[0].count("x") == 400
+    assert texts[1].strip() == "a short page"
+    assert max(laid_out) < 25
+
+
+def test_pdf_page_texts_counts_the_spaces_between_placed_words(tmp_path):
+    """A title page is often words placed one by one, with no space characters. The gaps
+    count, as they always have: without them its 24 letters fall under the threshold of 25
+    and the page would be recognized on top of its own text."""
+    words = [(72 + 90 * i, 720, w) for i, w in enumerate(["Target", "system", "design", "review"])]
+    [text] = ocr.pdf_page_texts(_write(tmp_path, [words]), enough=25)
+    assert text.split() == ["Target", "system", "design", "review"]
+    assert len(text.strip()) >= 25
 
 
 def test_ocr_image_without_extra_raises_loudly(tmp_path, monkeypatch):
