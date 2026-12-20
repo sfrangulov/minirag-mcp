@@ -2332,6 +2332,14 @@ remove the rest, delete their entries with
 folders under `unlistedFolders`, and lists what is indexed under them with the
 state `unlisted` rather than leaving it out.
 
+**`list_files` shows a `readError`, and every sync fails on that file.**
+The file's timestamp changed and it could not be read to see what changed. The usual
+cause is a OneDrive or iCloud file that was edited on another machine and is online-only
+here, in a background process that is not allowed to download it ("Resource deadlock
+avoided"). The file counts as one failed item, stays searchable as it was indexed, and
+does not hold up the other files. Make it available offline ("Always keep on this
+device"), or run `minirag-mcp sync` from a terminal, then sync again.
+
 **`status` reports `staleChunkCount` above zero.**
 Those chunks were cut by an older chunking scheme: their boundaries follow the
 old rules and their vectors were computed over text the embedding model

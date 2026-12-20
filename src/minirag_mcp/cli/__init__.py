@@ -730,9 +730,10 @@ def list_cmd(
 ):
     """List files on disk with ingestion state, plus indexed data/url sources.
 
-    States: ingested, stale (changed on disk), stale_scheme (unchanged on disk but
-    indexed under an older chunking scheme), stale_pages (an unchanged PDF indexed
-    before page numbers were stored), not_ingested, unreadable (indexed and
+    States: ingested, stale (changed on disk, or could not be read to compare),
+    stale_scheme (unchanged on disk but indexed under an older chunking scheme),
+    stale_pages (an unchanged PDF indexed before page numbers were stored),
+    not_ingested, unreadable (indexed and
     still on disk, but of a type this install cannot read because an optional extra
     is absent — images need [ocr]). Everything but ingested and unreadable needs a
     sync; an unreadable source is kept as indexed and no sync can refresh it here.
@@ -763,6 +764,7 @@ def list_cmd(
         f"[{f['state']}] {f['source']} ({f['chunkCount']} chunks)"
         + (f" [ocr:{f['ocrEngine']}]" if f["ocrEngine"] else "")
         + _document_suffix(f)
+        + (f"\n  ! could not be read: {f['readError']}" if "readError" in f else "")
         + (f"\n  ! {f['lastSyncError']}" if "lastSyncError" in f else "")
         for f in payload["files"]
     )

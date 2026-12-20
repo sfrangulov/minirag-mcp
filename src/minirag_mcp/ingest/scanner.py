@@ -291,6 +291,18 @@ def _reread_for_pages(prior: SourceInfo, record_pages: bool) -> bool:
     return record_pages and predates_pages(prior) and not _needs_ocr_for_pages(prior)
 
 
+def _unchanged(prior: SourceInfo, entry: ScanEntry) -> tuple[bool, str]:
+    """Whether the file still holds what is indexed, and the error that kept its bytes from
+    being compared. A file another machine edited under OneDrive or iCloud comes back
+    online-only, and reading it fails in a process that may not download it."""
+    if prior.mtime == entry.mtime:
+        return True, ""
+    try:
+        return prior.file_hash == file_sha256(entry.path), ""
+    except OSError as e:
+        return False, str(e)
+
+
 def compute_diff(
     entries: list[ScanEntry],
     indexed: list[SourceInfo],
@@ -373,15 +385,14 @@ def compute_diff(
         prior = indexed_files.get(str(e.path))
         if prior is None or prior.scheme_version < SCHEME_VERSION or prior.duplicated:
             to_ingest.append(e.path)
-        elif prior.mtime == e.mtime or prior.file_hash == file_sha256(e.path):
-            if _reread_for_pages(prior, record_pages):
-                to_ingest.append(e.path)
-            elif record_pages and _needs_ocr_for_pages(prior):
-                kept_scans.append(e.path)
-            else:
-                unchanged.append(e.path)
-        else:
+        elif not _unchanged(prior, e)[0]:
+            to_ingest.append(e.path)  # one that cannot be read too: its ingest says why
+        elif _reread_for_pages(prior, record_pages):
             to_ingest.append(e.path)
+        elif record_pages and _needs_ocr_for_pages(prior):
+            kept_scans.append(e.path)
+        else:
+            unchanged.append(e.path)
 
     # Overlapping roots walk an inner folder twice. Innermost first, so a source is
     # credited to the folder nearest it.
@@ -526,6 +537,8 @@ class FileState:
     state: str
     chunk_count: int
     ocr_engine: str = ""
+    # Why a "stale" file's bytes could not be compared with what is indexed.
+    read_error: str = ""
 
 
 def _indexed_state(prior: SourceInfo) -> str:
@@ -554,7 +567,8 @@ def compute_states(
     States for disk files (source_type="file"):
     - "ingested": mtime matches indexed record, or content hash matches (file unchanged),
       and its chunks were cut by the current chunking scheme.
-    - "stale": mtime differs AND hash differs (file changed on disk).
+    - "stale": mtime differs AND hash differs (file changed on disk), or the file could
+      not be read to compare, and `read_error` says why.
     - "stale_scheme": unchanged on disk, but indexed under an older chunking scheme —
       its vectors were computed over differently cut text and are not comparable with
       new ones, so it needs re-ingesting all the same.
@@ -587,19 +601,19 @@ def compute_states(
         prior = by_source.get(str(e.path))
         if prior is None:
             states.append(FileState(str(e.path), "file", "", "not_ingested", 0))
-        elif prior.mtime == e.mtime or prior.file_hash == file_sha256(e.path):
-            state = _indexed_state(prior)
-            states.append(
-                FileState(
-                    str(e.path), "file", prior.title, state, prior.chunk_count, prior.ocr_engine
-                )
+            continue
+        unchanged, read_error = _unchanged(prior, e)
+        states.append(
+            FileState(
+                str(e.path),
+                "file",
+                prior.title,
+                _indexed_state(prior) if unchanged else "stale",
+                prior.chunk_count,
+                prior.ocr_engine,
+                read_error,
             )
-        else:
-            states.append(
-                FileState(
-                    str(e.path), "file", prior.title, "stale", prior.chunk_count, prior.ocr_engine
-                )
-            )
+        )
     scanned = {str(e.path) for e in entries}
     needs_extra = KNOWN_EXTENSIONS - supported_extensions()
     for source, prior in by_source.items():

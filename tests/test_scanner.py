@@ -1,4 +1,7 @@
+import os
 from pathlib import Path
+
+import pytest
 
 from minirag_mcp.chunker import SCHEME_VERSION
 from minirag_mcp.ingest.pipeline import file_sha256
@@ -150,6 +153,22 @@ def test_a_file_changed_on_disk_and_scheme_stale_reports_the_disk_change(tmp_pat
     entries = scan_roots([tmp_path])
     indexed = [info(str(b), file_hash="old-hash", mtime=-1.0, scheme=SCHEME_VERSION - 1)]
     assert [s.state for s in compute_states(entries, indexed)] == ["stale"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a chmod 000 file anyway")
+def test_a_changed_file_that_cannot_be_read_is_listed_with_the_reason(tmp_path):
+    locked, fine = tmp_path / "locked.md", tmp_path / "fine.md"
+    locked.write_text("a")
+    fine.write_text("b")
+    indexed = [info(str(p), file_hash=file_sha256(p), mtime=-1.0) for p in (locked, fine)]
+    locked.chmod(0)
+    try:
+        states = {s.source: s for s in compute_states(scan_roots([tmp_path]), indexed)}
+    finally:
+        locked.chmod(0o600)
+    assert states[str(locked)].state == "stale"
+    assert "Permission denied" in states[str(locked)].read_error
+    assert states[str(fine)].state == "ingested" and states[str(fine)].read_error == ""
 
 
 def test_compute_states_ignores_data_source_colliding_with_file_path(tmp_path):

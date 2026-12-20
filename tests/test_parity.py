@@ -706,6 +706,32 @@ async def test_a_folder_the_listing_cannot_see_into_is_reported_by_both(
     assert f"warn: {hidden}: {folder['message']}" in err
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a chmod 000 file anyway")
+async def test_a_changed_file_that_cannot_be_read_is_listed_with_the_reason_by_both(
+    root, tmp_path, capsys, monkeypatch, fake_embedder
+):
+    monkeypatch.setattr(cli, "_make_embedder", lambda cfg: fake_embedder)
+    env = {"BASE_DIR": str(root), "DB_PATH": str(tmp_path / "db")}
+    locked = root / "sub" / "a.md"
+    async with Client(create_app(load_config(env), embedder=fake_embedder)) as c:
+        await c.call_tool("ingest_file", {"filePath": str(locked)})
+        os.utime(locked, (1, 1))
+        locked.chmod(0)
+        try:
+            listed = (await c.call_tool("list_files", {})).data
+            code, out, _ = run_cli(["list", *_flags(env), "--json"], capsys)
+            _, human, _ = run_cli(["list", *_flags(env)], capsys)
+        finally:
+            locked.chmod(0o644)
+
+    by_source = {f["source"]: f for f in listed["files"]}
+    row = by_source.pop(str(locked))
+    assert row["state"] == "stale" and "Permission denied" in row["readError"]
+    assert not any("readError" in f for f in by_source.values())
+    assert code == 0 and json.loads(out) == listed
+    assert f"! could not be read: {row['readError']}" in human
+
+
 async def test_a_listing_with_nothing_hidden_reports_no_folders(root, tmp_path, fake_embedder):
     env = {"BASE_DIR": str(root), "DB_PATH": str(tmp_path / "db")}
     async with Client(create_app(load_config(env), embedder=fake_embedder)) as c:
