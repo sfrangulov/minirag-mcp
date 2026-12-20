@@ -5,6 +5,7 @@ import os
 import pickle
 import re
 import sys
+import time
 from functools import partial
 from types import SimpleNamespace
 
@@ -17,9 +18,11 @@ from minirag_mcp.endpoints import EmbeddingEndpoint, Endpoint, EndpointError
 from minirag_mcp.ingest.pipeline import Pipeline
 from minirag_mcp.store import DOCUMENT_TABLE, SIGNATURE_TABLE, ChunkRecord, IndexBusyError, Store
 from parallel_helpers import (
+    HANG_SECONDS,
     SLOW_ROUTER,
     EndpointPreparer,
     Preparer,
+    StallingPreparer,
     Unloadable,
     broken_factory,
 )
@@ -190,6 +193,33 @@ def test_a_worker_that_dies_fails_only_its_own_file(paths):
     got = by_name(parallel.prepare_files(partial(Preparer, crash_on="07.md"), paths, workers=2))
     assert sorted(got) == [p.name for p in paths] and got["07.md"].error == parallel.WORKER_DIED
     assert all(g.document == f"text {int(n[:2])}" for n, g in got.items() if n != "07.md")
+
+
+def test_a_file_that_makes_no_progress_is_stopped_and_fails_alone(paths, tmp_path):
+    """One PDF kept a worker spinning for 15 minutes and more: the sync never ended, and
+    killing the worker by hand only had the same file hang the next one."""
+    started = tmp_path / "started"
+    make = partial(StallingPreparer, str(started), hang_on="07.md")
+    got = by_name(parallel.prepare_files(make, paths, workers=2, file_timeout=1))
+    assert sorted(got) == [p.name for p in paths]
+    assert got["07.md"].error == parallel.WORKER_STALLED.format(limit=1)
+    assert all(g.document == f"text {int(n[:2])}" for n, g in got.items() if n != "07.md")
+    assert started.read_text().split().count("07.md") == 1
+
+
+def test_a_slow_file_that_keeps_making_progress_is_not_stopped(paths, tmp_path):
+    make = partial(StallingPreparer, str(tmp_path / "started"), slow_on="00.md")
+    got = list(parallel.prepare_files(make, paths[:2], workers=2, file_timeout=0.8))
+    assert [g.error for g in got] == [None, None]
+
+
+def test_closing_early_does_not_wait_out_a_hung_file(paths, tmp_path):
+    make = partial(StallingPreparer, str(tmp_path / "started"), hang_on="00.md")
+    began = time.monotonic()
+    with contextlib.closing(parallel.prepare_files(make, paths, workers=2, file_timeout=1)) as got:
+        assert next(got).error is None
+    assert multiprocessing.active_children() == []
+    assert time.monotonic() - began < HANG_SECONDS
 
 
 def test_a_preparer_that_cannot_be_built_fails_each_file_with_its_reason(paths):

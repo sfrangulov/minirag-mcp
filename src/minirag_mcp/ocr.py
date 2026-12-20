@@ -25,7 +25,7 @@ from pdfminer.layout import LAParams, LTChar, LTTextContainer
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 
-from minirag_mcp import ids, ocr_vision
+from minirag_mcp import ids, ocr_vision, progress
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -390,6 +390,7 @@ def ocr_pdf(path: Path, config: Config, pages: Sequence[int]) -> tuple[dict[int,
             out[index], second = _read(image, config, path, dpi=DPI, page=index)
             spliced = spliced or second
             logger.info("ocr: %s page %d -> %d chars", path, index, len(out[index]))
+            progress.mark()
     finally:
         doc.close()
     return out, ENGINE_TESSERACT_VISION if spliced else ENGINE_TESSERACT
@@ -404,6 +405,7 @@ def ocr_image(path: Path, config: Config) -> tuple[str, str]:
     for frame, dpi in _decoded_frames(path):
         text, second = _read(frame, config, path, dpi=dpi, page=frames)
         frames += 1
+        progress.mark()
         spliced = spliced or second
         if text:
             texts.append(text)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
 import multiprocessing
 import os
 import pickle
 import re
+import signal
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Container, Generator, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
@@ -16,12 +20,13 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
-from minirag_mcp import endpoints
+from minirag_mcp import endpoints, progress
 from minirag_mcp.endpoints import EndpointError
 
 # Nothing heavier at the top: every worker process imports this module first, so fastembed
 # and the pipeline are imported where they are used.
 if TYPE_CHECKING:
+    from multiprocessing.context import SpawnContext
     from multiprocessing.synchronize import Lock
 
     from minirag_mcp.config import Config
@@ -147,6 +152,12 @@ WORKER_DIED = (
 )
 
 
+WORKER_STALLED = (
+    "no progress on this file for {limit:g} s, so its worker process was stopped; it was "
+    "not indexed. RAG_FILE_TIMEOUT sets the limit"
+)
+
+
 class Preparer(Protocol):
     def prepare_file(
         self, path: Path, *, rules_checked: bool, rows_checked: bool
@@ -187,13 +198,90 @@ def prepare_one(preparer: Preparer, path: Path) -> Prepared:
         return Prepared(path, None, str(e))
 
 
-# One worker's own: what it prepares with, or why it has nothing to prepare with.
+class _Marks:
+    """What each worker of a pool is reading, written by the worker and read by the pool's
+    `_StallWatch`. Entries are plain shared memory, one writer each: a lock would stay
+    held by a worker stopped at the wrong moment."""
+
+    def __init__(self, context: SpawnContext, workers: int) -> None:
+        self.taken = context.Value("i", 0)
+        self.pids = context.RawArray("q", workers)
+        self.files = context.RawArray("q", workers)  # the file's number; 0 between files
+        self.counts = context.RawArray("q", workers)  # grows as the file makes progress
+
+    def take_slot(self) -> int:
+        with self.taken.get_lock():
+            slot = self.taken.value
+            self.taken.value += 1
+        self.pids[slot] = os.getpid()
+        return slot
+
+
+class _StallWatch:
+    """Stops each worker whose file makes no mark for `limit` seconds, which breaks its
+    pool; `stopped` holds the numbers of those files. Watches from a thread, so also while
+    the pool is being shut down, which waits for the files in hand. Does nothing without
+    a limit."""
+
+    def __init__(self, marks: _Marks, limit: float | None) -> None:
+        self.stopped: set[int] = set()
+        self._marks = marks
+        self._limit = limit
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="minirag-stalls", daemon=True)
+
+    def __enter__(self) -> _StallWatch:
+        if self._limit:
+            self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._done.set()
+        if self._limit:
+            self._thread.join()
+
+    def _watch(self) -> None:
+        tick = min(1.0, self._limit / 4)
+        workers = len(self._marks.pids)
+        seen = [(0, 0)] * workers
+        still = [0.0] * workers
+        looked = time.monotonic()
+        while not self._done.wait(tick):
+            now = time.monotonic()
+            # Held to twice the tick: while the whole machine slept or stalled, no worker
+            # could make progress either.
+            passed, looked = min(now - looked, 2 * tick), now
+            for slot in range(workers):
+                at = (self._marks.files[slot], self._marks.counts[slot])
+                if at[0] == 0 or at != seen[slot]:
+                    seen[slot], still[slot] = at, 0.0
+                    continue
+                still[slot] += passed
+                if still[slot] >= self._limit and at[0] not in self.stopped:
+                    self.stopped.add(at[0])
+                    with contextlib.suppress(OSError):  # it ended by itself meanwhile
+                        os.kill(self._marks.pids[slot], _KILL)
+
+
+# Windows has no SIGKILL; there os.kill ends the process at once whatever the signal.
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+# One worker's own: what it prepares with, or why it has nothing to prepare with, and where
+# it marks its progress.
 _preparer: Preparer | None = None
 _unbuilt: str | None = None
+_marks: _Marks | None = None
+_slot = 0
 
 
-def _init_worker(make_preparer: bytes, embed_turn: Lock) -> None:
-    global _preparer, _unbuilt
+def _mark() -> None:
+    _marks.counts[_slot] += 1
+
+
+def _init_worker(make_preparer: bytes, embed_turn: Lock, marks: _Marks) -> None:
+    global _preparer, _unbuilt, _marks, _slot
+    _marks, _slot = marks, marks.take_slot()
+    progress.watch(_mark)
     endpoints.take_turns(embed_turn)
     # A stdio MCP server's stdout is its protocol channel, and this process inherited it.
     os.dup2(2, 1)
@@ -207,42 +295,64 @@ def _init_worker(make_preparer: bytes, embed_turn: Lock) -> None:
         _unbuilt = str(e)
 
 
-def _prepare(path: Path) -> Prepared:
+def _prepare(path: Path, number: int) -> Prepared:
     if _unbuilt is not None:
         return Prepared(path, None, _unbuilt)
-    return prepare_one(_preparer, path)
+    _marks.files[_slot] = number
+    try:
+        return prepare_one(_preparer, path)
+    finally:
+        _marks.files[_slot] = 0
 
 
 def _run(
-    make_preparer: bytes, waiting: deque[Path], workers: int, in_flight: int
+    make_preparer: bytes,
+    waiting: deque[Path],
+    workers: int,
+    in_flight: int,
+    file_timeout: float | None,
 ) -> Generator[Prepared, None, list[Path]]:
     """Prepare paths from the left of `waiting` in one pool, each yielded as it finishes.
-    Returns the paths the pool had in flight when it broke, else []."""
+    Returns the paths the pool had in flight when a worker died, else [].
+
+    When a worker is stopped for making no progress, its file fails with WORKER_STALLED,
+    and the others in flight go back to the left of `waiting`: none of them broke the pool.
+    """
     # Spawn, never fork: the parent may be the MCP server with LanceDB and sync threads
     # running, and a forked child inherits their locks in whatever state they are in.
     context = multiprocessing.get_context("spawn")
+    marks = _Marks(context, workers)
     pool = ProcessPoolExecutor(
         workers,
         mp_context=context,
         initializer=_init_worker,
         # A lock per pool: a worker that dies holding it takes the pool down, not the next.
-        initargs=(make_preparer, context.Lock()),
+        initargs=(make_preparer, context.Lock(), marks),
     )
-    running: dict[Future[Prepared], Path] = {}
-    try:
-        while waiting or running:
-            while waiting and len(running) < in_flight:
-                running[pool.submit(_prepare, waiting[0])] = waiting[0]
-                waiting.popleft()
-            done, _ = wait(running, return_when=FIRST_COMPLETED)
-            for future in done:
-                result = future.result()
-                del running[future]
-                yield result
-    except BrokenProcessPool:
-        return list(running.values())
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+    running: dict[Future[Prepared], tuple[Path, int]] = {}
+    numbers = itertools.count(1)
+    with _StallWatch(marks, file_timeout) as watch:
+        try:
+            while waiting or running:
+                while waiting and len(running) < in_flight:
+                    path, number = waiting[0], next(numbers)
+                    running[pool.submit(_prepare, path, number)] = (path, number)
+                    waiting.popleft()
+                done, _ = wait(running, return_when=FIRST_COMPLETED)
+                for future in done:
+                    result = future.result()
+                    del running[future]
+                    yield result
+        except BrokenProcessPool:
+            stalled = [path for path, number in running.values() if number in watch.stopped]
+            others = [path for path, number in running.values() if number not in watch.stopped]
+            if not stalled:
+                return others
+            waiting.extendleft(reversed(others))
+            for path in stalled:
+                yield Prepared(path, None, WORKER_STALLED.format(limit=file_timeout))
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
     return []
 
 
@@ -261,6 +371,7 @@ def prepare_files(
     paths: Sequence[Path],
     *,
     workers: int,
+    file_timeout: float | None = None,
     on_event: Callable[[str], None] | None = None,
 ) -> Iterator[Prepared]:
     """Each of `paths` prepared in one of `workers` processes, yielded as it finishes.
@@ -269,6 +380,9 @@ def prepare_files(
     dies takes its pool down with those files. They are prepared again one at a time in a
     one-worker pool, replaced whenever a file breaks it, so only a file that kills its
     worker fails, with WORKER_DIED; a fresh pool then takes the rest.
+
+    With a `file_timeout`, a file that makes no progress (`progress.mark`) for that many
+    seconds has its worker stopped and fails with WORKER_STALLED.
 
     While one call's pools run in this process, another call starts none until that call
     has ended, and tells `on_event` when it starts and stops waiting; closing an iterator
@@ -285,9 +399,11 @@ def prepare_files(
         if waited and on_event is not None:
             on_event(POOL_WAITED)
         while waiting:
-            suspects = deque((yield from _run(factory, waiting, workers, 2 * workers)))
+            suspects = deque(
+                (yield from _run(factory, waiting, workers, 2 * workers, file_timeout))
+            )
             while suspects:
-                for path in (yield from _run(factory, suspects, 1, 1)):
+                for path in (yield from _run(factory, suspects, 1, 1, file_timeout)):
                     yield Prepared(path, None, WORKER_DIED)
     finally:
         _POOL_GATE.release()

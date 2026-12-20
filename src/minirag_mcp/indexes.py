@@ -46,6 +46,7 @@ INDEX_KEYS: dict[str, str] = {
     "ocr_min_chars_per_page": "RAG_OCR_MIN_CHARS_PER_PAGE",
     "ocr_second_reader_below": "RAG_OCR_SECOND_READER_BELOW",
     "sync_workers": "RAG_SYNC_WORKERS",
+    "file_timeout": "RAG_FILE_TIMEOUT",
     "max_table_rows": "RAG_MAX_TABLE_ROWS",
     "exclude": "RAG_EXCLUDE",
 }

@@ -233,6 +233,11 @@ def test_in_process_e5_uses_the_same_prefixes_and_threads(tmp_path, stub_text_em
     assert emb.backend == "in-process" and emb.warning is None
 
 
+def test_vectors_computed_in_process_mark_progress(tmp_path, stub_text_embedding, progress_marks):
+    Embedder(E5_LARGE, tmp_path).embed_documents(["alpha", "beta", "gamma"])
+    assert len(progress_marks) == 3
+
+
 def test_an_unreachable_endpoint_falls_back_in_process_loudly(
     tmp_path, dead_url, stub_text_embedding, tokenizer_file
 ):

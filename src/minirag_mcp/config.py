@@ -17,6 +17,7 @@ from minirag_mcp.ocr import DEFAULT_LANGUAGES, SECOND_READER_BELOW, tesseract_la
 DEFAULT_MODEL = E5_LARGE
 DEFAULT_DOCUMENT_WEIGHT = 0.5
 DEFAULT_RERANK_TOP = 30
+DEFAULT_FILE_TIMEOUT = 900
 MAX_RERANK_TOP = 200
 DEFAULT_MAX_FILE_SIZE = 104_857_600  # 100 MB
 DEFAULT_HYBRID_WEIGHT = 0.6
@@ -80,6 +81,7 @@ class Config:
     classify_endpoint: Endpoint | None = None
     index_name: str | None = None
     sync_workers: int | None = None
+    file_timeout: int = DEFAULT_FILE_TIMEOUT  # 0 for no limit
     max_table_rows: int | None = None
     exclude: tuple[str, ...] = ()
     exclude_source: str = EXCLUDE_VAR  # where `exclude` was written, as refusals name it
@@ -295,6 +297,7 @@ def load_config(
         rerank_endpoint=_endpoint(env, "RERANK_URL", "RERANK_MODEL", api_key),
         classify_endpoint=_endpoint(env, "CLASSIFY_URL", "CLASSIFY_MODEL", api_key),
         sync_workers=sync_workers,
+        file_timeout=_int(env, "RAG_FILE_TIMEOUT", DEFAULT_FILE_TIMEOUT, 0),
         max_table_rows=max_table_rows,
         exclude=_exclude(env),
     )

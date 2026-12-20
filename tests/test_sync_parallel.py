@@ -338,6 +338,22 @@ def test_a_file_that_cannot_be_labelled_fails_alone(
     assert errors == [{"source": str(paths[1]), "error": "no rows for b"}]
 
 
+def test_a_sync_stops_hung_files_after_the_configured_time(
+    tmp_path, fake_embedder, inline_workers, monkeypatch
+):
+    paths, h = corpus(tmp_path, fake_embedder, 8)
+    real = parallel.prepare_files
+    limits: list[float] = []
+
+    def spy(*args, **kwargs):
+        limits.append(kwargs["file_timeout"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(parallel, "prepare_files", spy)
+    sync(h)
+    assert limits == [h.config.file_timeout] == [900]
+
+
 def test_a_refused_write_fails_its_files_and_the_sync_finishes(
     tmp_path, fake_embedder, inline_workers, monkeypatch
 ):

@@ -1,6 +1,8 @@
 import pickle
 import re
 import socket
+import threading
+from dataclasses import replace
 
 import pytest
 import requests
@@ -30,6 +32,25 @@ def test_embed_batches_and_names_the_model(fake_llama):
     EmbeddingEndpoint(ep(fake_llama)).embed([f"t{i}" for i in range(70)])
     assert [len(r.body["input"]) for r in fake_llama.requests] == [32, 32, 6]
     assert {r.body["model"] for r in fake_llama.requests} == {"e5"}
+
+
+def test_every_batch_marks_progress(fake_llama, progress_marks):
+    EmbeddingEndpoint(ep(fake_llama)).embed([f"t{i}" for i in range(70)])
+    assert len(progress_marks) == 3
+
+
+def test_waiting_for_a_turn_marks_progress_and_is_not_timed(
+    fake_llama, progress_marks, monkeypatch
+):
+    """The wait is another file's work, and the request in front has a timeout of its own."""
+    turn = threading.Lock()
+    monkeypatch.setattr(endpoints, "_embed_turn", turn)
+    monkeypatch.setattr(endpoints, "TURN_POLL_SECONDS", 0.05)
+    turn.acquire()
+    threading.Timer(0.5, turn.release).start()
+    quick = replace(ep(fake_llama), timeout=0.4)
+    assert len(EmbeddingEndpoint(quick).embed(["a"])) == 1
+    assert len(progress_marks) > 2 and not turn.locked()
 
 
 def test_a_bearer_header_is_sent_only_with_a_key(fake_llama):

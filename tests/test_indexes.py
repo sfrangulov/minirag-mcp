@@ -103,6 +103,7 @@ SETTINGS = {
     "ocr_min_chars_per_page": ("40", "ocr_min_chars_per_page", 40),
     "ocr_second_reader_below": ("0", "ocr_second_reader_below", 0),
     "sync_workers": ("4", "sync_workers", 4),
+    "file_timeout": ("60", "file_timeout", 60),
     "max_table_rows": ("500", "max_table_rows", 500),
     "exclude": ('["drafts/", "*.tmp.md"]', "exclude", ("drafts/", "*.tmp.md")),
 }

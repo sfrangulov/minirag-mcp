@@ -593,6 +593,20 @@ def test_pdf_pages_render_at_300_dpi_and_say_so(fake_tess, monkeypatch, cfg, tmp
     assert fake_tess.api.calls[:3] == ["SetImage", "SetSourceResolution", "GetUTF8Text"]
 
 
+def test_every_recognized_page_marks_progress(
+    fake_tess, tmp_path, monkeypatch, cfg, progress_marks
+):
+    """A 500-page scan takes hours and is not a hung file; a page at a time it says so."""
+    fake_tess.reply = lambda image: "text"
+    _install_pdfium(monkeypatch, _FakePdfium(doc=_FakeDoc([_FakePage() for _ in range(5)])))
+    ocr.ocr_pdf(_pdf(tmp_path, "scan.pdf"), cfg, [0, 2, 4])
+    assert len(progress_marks) == 3
+    frames = [Image.new("L", (40, 20), 255) for _ in range(4)]
+    frames[0].save(tmp_path / "fax.tiff", save_all=True, append_images=frames[1:])
+    ocr.ocr_image(tmp_path / "fax.tiff", cfg)
+    assert len(progress_marks) == 3 + 4
+
+
 def test_ocr_pdf_unopenable_file_raises_ocr_error(tmp_path, monkeypatch, cfg):
     """An encrypted or malformed PDF markitdown already handled: pypdfium2 raises its own
     exception type, which left the module unnamed, uncontextualised and not an OcrError."""

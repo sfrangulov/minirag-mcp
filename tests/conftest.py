@@ -30,7 +30,7 @@ from tokenizers.processors import TemplateProcessing
 
 import minirag_mcp.embedder as embedder_mod
 from index_helpers import IndexesFile, make_indexes_file
-from minirag_mcp import ocr, ocr_vision, parallel, security
+from minirag_mcp import ocr, ocr_vision, parallel, progress, security
 from minirag_mcp.chunker import SCHEME_VERSION
 from minirag_mcp.config import Config
 from minirag_mcp.identity import (
@@ -468,6 +468,14 @@ def model_factory() -> FakeModelFactory:
 
 
 @pytest.fixture
+def progress_marks(monkeypatch) -> list[None]:
+    """One entry per `progress.mark` made in this process."""
+    marks: list[None] = []
+    monkeypatch.setattr(progress, "_on_mark", lambda: marks.append(None))
+    return marks
+
+
+@pytest.fixture
 def inline_workers(monkeypatch) -> list[int]:
     """`parallel.prepare_files` in this process, one path at a time as it is read: a
     preparer built once from a pickled copy of the factory, as a worker builds its own,
@@ -480,7 +488,7 @@ def inline_workers(monkeypatch) -> list[int]:
         for path in paths:
             yield parallel.prepare_one(preparer, path)
 
-    def prepare_files(make_preparer, paths, *, workers, on_event=None):
+    def prepare_files(make_preparer, paths, *, workers, file_timeout=None, on_event=None):
         calls.append(workers)
         return prepared(pickle.dumps(make_preparer), list(paths))
 

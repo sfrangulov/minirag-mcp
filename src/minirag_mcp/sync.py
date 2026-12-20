@@ -156,7 +156,9 @@ def _ingest_in_workers(
 
     read = in_a_row = not_read = 0
     with contextlib.closing(
-        parallel.prepare_files(make, paths, workers=workers, on_event=emit)
+        parallel.prepare_files(
+            make, paths, workers=workers, file_timeout=config.file_timeout, on_event=emit
+        )
     ) as prepared:
         for result in prepared:
             read += 1
