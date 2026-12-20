@@ -32,7 +32,7 @@ from minirag_mcp.security import LOOPBACK_NAMES
 from minirag_mcp.server import create_app
 from minirag_mcp.sync_report import FORMAT, REPORT_FILE
 
-NOT_SIGNED_IN = "Not signed in. Run `minirag-mcp dashboard` to open this page signed in."
+NOT_SIGNED_IN = "Run <code>minirag-mcp dashboard</code> in a terminal to open this page."
 UNAUTHORIZED = "Unauthorized: send Authorization: Bearer <the token in the server's token file>"
 FOREIGN_ORIGIN = "Forbidden: Origin is not a loopback origin"
 MISDIRECTED = "Misdirected Request: Host must be a loopback name"
@@ -143,7 +143,7 @@ async def test_a_code_signs_in_once(dashboard):
         for params in ({"code": code}, {"code": "made-up"}, {}):
             again = await http.get(login, params=params)
             assert again.status_code == 401 and "set-cookie" not in again.headers
-            assert "Run `minirag-mcp dashboard`" in again.text
+            assert "used already or has expired" in again.text and NOT_SIGNED_IN in again.text
         assert (await http.get(f"{dashboard.base}/dashboard")).status_code == 401
 
 
@@ -297,8 +297,9 @@ async def test_the_overview_serves_with_one_index_unavailable(dashboard, index_s
     assert overview.status_code == 200 and page.status_code == 200
     for text in (overview.text, page.text):
         assert f">{state.value}</span>" in text and why in text
-    # alpha and gamma, each in the summary table and in its own section.
-    assert overview.text.count('<span class="state ok">ready</span>') == 4
+    # alpha and gamma, in the summary table; gamma was never synced.
+    assert overview.text.count('<span class="state ok">ready</span>') == 2
+    assert "Never synced" in overview.text
     assert dashboard.root("alpha") in overview.text and dashboard.root("gamma") in overview.text
 
 
@@ -353,7 +354,7 @@ async def test_a_page_that_cannot_be_built_is_an_error_page_not_a_traceback(
         r = await http.get(f"{dashboard.base}/dashboard")
     assert r.status_code == 500 and r.headers["content-type"].startswith("text/html")
     assert "Traceback" not in r.text and "detail-only-the-log-may-hold" not in r.text
-    assert "the server&#x27;s log says why" in r.text
+    assert "This page could not be built" in r.text and "server&#x27;s log" in r.text
     assert "detail-only-the-log-may-hold" in caplog.text
 
 
@@ -398,6 +399,54 @@ async def test_a_malformed_report_is_shown_never_a_500(dashboard, report, shown)
         assert page.status_code == 200 and shown in page.text
 
 
+async def test_a_name_that_is_not_utf8_does_not_take_the_page_down(dashboard, monkeypatch):
+    _ingest(dashboard, "alpha")
+    report = _report("2026-11-22T14:00:00+00:00", 1)
+    report["coverage"]["errors"][0]["source"] = "/docs/\udcd1.docx"
+    db_path = dashboard.entry("alpha").config.db_path
+    (db_path / REPORT_FILE).write_text(json.dumps(report), encoding="utf-8")
+    async with httpx.AsyncClient() as http:
+        await _sign_in(http, dashboard)
+        page = await http.get(f"{dashboard.base}/dashboard/index/alpha")
+        assert page.status_code == 200 and "/docs/\ufffd.docx" in page.text
+        # Whatever else cannot be encoded is a page of ours too, not a bare 500.
+        monkeypatch.setattr(dashboard_mod, "render_index", lambda *a, **k: "\udcd1")
+        page = await http.get(f"{dashboard.base}/dashboard/index/alpha")
+    assert page.status_code == 500 and "This page could not be built" in page.text
+
+
+async def test_a_folder_of_an_index_that_cannot_be_read_says_that(dashboard, index_states):
+    _ingest(dashboard, "alpha")
+    index_states["alpha"] = (IndexState.UNAVAILABLE, "index.json is unreadable")
+    folder = f"{dashboard.base}/dashboard/index/alpha/folder"
+    async with httpx.AsyncClient() as http:
+        await _sign_in(http, dashboard)
+        r = await http.get(folder, params={"path": dashboard.root("alpha")})
+    assert r.status_code == 503 and "index.json is unreadable" in r.text
+    assert "holds no" not in r.text
+
+
+async def test_the_links_of_a_page_open_what_they_count(dashboard):
+    _ingest(dashboard, "alpha")
+    root = dashboard.entry("alpha").config.roots[0]
+    (root / "sub").mkdir()
+    (root / "sub" / "s.md").write_text("# S\n\nbody", encoding="utf-8")
+    pipeline = dashboard.entry("alpha").runtime().pipeline
+    pipeline.ingest_file(root / "sub" / "s.md")
+    pipeline.ingest_data("# P\n\nbody", "https://e.org/p", "text")
+    folder = f"{dashboard.base}/dashboard/index/alpha/folder"
+    async with httpx.AsyncClient() as http:
+        await _sign_in(http, dashboard)
+        every = await http.get(folder, params={"path": str(root)})
+        direct = await http.get(folder, params={"path": str(root), "direct": "1"})
+        outside = await http.get(folder, params={"outside": "1"})
+        none = await http.get(folder.replace("alpha", "beta"), params={"outside": "1"})
+    assert "s.md" in every.text and "alpha.md" in every.text
+    assert "s.md" not in direct.text and "alpha.md" in direct.text
+    assert "https://e.org/p" in outside.text and "alpha.md" not in outside.text
+    assert none.status_code == 404
+
+
 DELTA = '\n[index.delta]\ndescription = "Delta documents"\nroots = ["~/corpora/delta"]\n'
 
 
@@ -410,7 +459,7 @@ async def test_the_overview_follows_an_edit_of_the_indexes_file(dashboard, index
         after = await http.get(f"{dashboard.base}/dashboard")
         page = await http.get(f"{dashboard.base}/dashboard/index/delta")
     assert before.status_code == 200 and "/dashboard/index/delta" not in before.text
-    assert after.status_code == 200 and "4 indexes" in after.text
+    assert after.status_code == 200 and "of 4 indexes" in after.text
     assert 'href="/dashboard/index/delta"' in after.text and "Delta documents" in after.text
     assert page.status_code == 200 and "Delta documents" in page.text
 
@@ -428,7 +477,7 @@ async def test_an_edit_that_does_not_load_is_shown_beside_the_indexes_still_serv
     assert page.status_code == 200
     banner = f"<b>indexes.toml did not load:</b> {escape(error.rstrip('.'))}; the indexes it"
     assert f'<div class="note">{banner}' in page.text
-    assert "3 indexes" in page.text
+    assert "of 3 indexes" in page.text
     for name in ("alpha", "beta", "gamma"):
         assert f'href="/dashboard/index/{name}"' in page.text
 

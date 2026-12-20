@@ -490,15 +490,21 @@ minirag-mcp query "termination notice" --index client-a
 ### Dashboard
 
 `minirag-mcp serve` also serves a read-only page about its indexes at
-`http://127.0.0.1:8765/dashboard`. The overview lists every index with its state, and
-the reason when it is not ready, its documents, chunks and last sync; an index page adds
-the folders under its roots with their shares of the chunks, the kinds of documents, the
-files that failed or were skipped at the last sync and what the exclusion patterns kept
-out; a folder page lists its files. An index that is unavailable, waiting for a rebuild
-or syncing is shown with its state and reason, and the others are shown as usual. Each
-page reads `indexes.toml` as it is, as an MCP call does: an index an edit adds appears on
-the next load, and an edit that does not load is shown above the indexes it listed before,
-which keep serving. The pages load nothing from outside the machine and change nothing.
+`http://127.0.0.1:8765/dashboard`. The overview says first how many indexes need your
+attention, then lists every index with its state, documents, chunks, last sync, failures and
+tables left out for their size. Under an index that needs you (it does not answer, waits for
+a rebuild, was never synced, its last sync failed, files failed, or its labels file did not
+load) stands the cause and, where a command helps, the one to run. An index page adds the
+folders under its roots with their shares of the chunks, the kinds of documents, the files
+that did not get in at the last full sync and what the sync said of each, and the exclusion
+patterns with how much they kept out; a folder page lists its files. What cannot be read is
+shown as a dash, never as zero. Each page reads `indexes.toml` as it is, as an MCP call does:
+an index an edit adds appears on the next load, and an edit that does not load is shown above
+the indexes it listed before, which keep serving. The pages load nothing from outside the
+machine and change nothing.
+
+Only a full sync records which files failed. When a later sync of one folder fails on some,
+the page gives their number and the folder, and a full sync lists them.
 
 ```bash
 minirag-mcp dashboard              # open the page in your browser, signed in

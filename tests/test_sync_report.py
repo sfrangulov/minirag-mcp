@@ -154,3 +154,12 @@ def test_a_deeply_nested_report_is_unreadable_not_a_crash(tmp_path):
     (tmp_path / sync_report.REPORT_FILE).write_text("[" * 100000)
     assert "unreadable" in read_report(tmp_path)
     assert record_sync(tmp_path, make()) is None  # and a sync still rewrites it
+
+
+def test_an_unreadable_report_names_its_file_once(tmp_path):
+    path = tmp_path / sync_report.REPORT_FILE
+    path.write_text("{")
+    assert read_report(tmp_path)["unreadable"].startswith(f"{path}: not valid JSON (")
+    path.unlink()
+    path.mkdir()
+    assert read_report(tmp_path) == {"unreadable": f"{path}: Is a directory"}
