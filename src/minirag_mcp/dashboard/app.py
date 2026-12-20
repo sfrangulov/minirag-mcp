@@ -31,11 +31,16 @@ from minirag_mcp.registry import IndexRegistry
 DASHBOARD_PATH = COOKIE_PATH
 LOGIN_PATH = f"{DASHBOARD_PATH}/login"
 CODE_PATH = f"{DASHBOARD_PATH}/code"
-SIGN_IN = "Run `minirag-mcp dashboard` to open this page signed in."
-NOT_SIGNED_IN = f"Not signed in. {SIGN_IN}"
+NOT_SIGNED_IN = "Not signed in"
+SIGN_IN = "Run `minirag-mcp dashboard` in a terminal to open this page."
 CODE_REFUSED = f"This sign-in link was used already or has expired. {SIGN_IN}"
-PAGE_FAILED = "This page could not be built; the server's log says why."
+PAGE_FAILED = "This page could not be built"
+SEE_LOG = (
+    "The reason is in the server's log: ~/Library/Logs/minirag-mcp.log when the LaunchAgent "
+    "runs it, else the terminal where `minirag-mcp serve` runs."
+)
 NOT_FOUND = "Not found"
+UNREADABLE = "This index cannot be read now"
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
     "frame-ancestors 'none'; base-uri 'none'"
@@ -70,7 +75,7 @@ def dashboard_headers(app: ASGIApp) -> ASGIApp:
 
 
 def not_signed_in() -> HTMLResponse:
-    return HTMLResponse(render_message("Not signed in", NOT_SIGNED_IN), status_code=401)
+    return HTMLResponse(render_message(NOT_SIGNED_IN, SIGN_IN), status_code=401)
 
 
 def _generated() -> str:
@@ -88,10 +93,11 @@ async def _page(registry: IndexRegistry, build: Callable[[], tuple[int, str]]) -
 
     try:
         status, page = await run_in_threadpool(fresh)
+        # Inside the try: it encodes the page, which may fail too.
+        return HTMLResponse(page, status_code=status)
     except Exception:
         logger.exception("minirag dashboard: a page could not be built")
-        status, page = 500, render_message("Something went wrong", PAGE_FAILED)
-    return HTMLResponse(page, status_code=status)
+        return HTMLResponse(render_message(PAGE_FAILED, SEE_LOG), status_code=500)
 
 
 def dashboard_app(registry: IndexRegistry, sessions: Sessions) -> Starlette:
@@ -121,15 +127,29 @@ def dashboard_app(registry: IndexRegistry, sessions: Sessions) -> Starlette:
     async def folder(request: Request) -> Response:
         name = request.path_params["name"]
         path = request.query_params.get("path", "")
+        direct, outside = "direct" in request.query_params, "outside" in request.query_params
 
         def build() -> tuple[int, str]:
             view = data.index(name)
             if view is None:
                 return _not_found(f"No index is named {name} here.")
-            files = data.folder(name, path)
+            if view.documents is None:
+                return 503, render_message(UNREADABLE, f"{name}: {view.why or view.stats_error}")
+            files = data.outside(name) if outside else data.folder(name, path, direct=direct)
             if files is None:
-                return _not_found(f"{name} holds no indexed folder {path}.")
-            page = render_folder(view, path, files, version=__version__, generated=_generated())
+                return _not_found(
+                    f"Every document of {name} is in its folders."
+                    if outside
+                    else f"{name} holds no indexed folder {path}."
+                )
+            page = render_folder(
+                view,
+                None if outside else path,
+                files,
+                direct=direct,
+                version=__version__,
+                generated=_generated(),
+            )
             return 200, page
 
         return await _page(registry, build)
@@ -137,7 +157,7 @@ def dashboard_app(registry: IndexRegistry, sessions: Sessions) -> Starlette:
     async def login(request: Request) -> Response:
         session_id = sessions.redeem(request.query_params.get("code", ""))
         if session_id is None:
-            return HTMLResponse(render_message("Not signed in", CODE_REFUSED), status_code=401)
+            return HTMLResponse(render_message(NOT_SIGNED_IN, CODE_REFUSED), status_code=401)
         response = RedirectResponse(DASHBOARD_PATH, status_code=303)
         response.set_cookie(
             COOKIE,

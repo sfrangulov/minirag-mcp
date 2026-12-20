@@ -105,8 +105,10 @@ def read_report(db_path: Path) -> dict | None:
     path = Path(db_path) / REPORT_FILE
     try:
         return _load(path)
-    except (ValueError, OSError) as e:
-        return {"unreadable": f"{path} {e}"}
+    except OSError as e:
+        return {"unreadable": f"{path}: {e.strerror or e}"}
+    except ValueError as e:
+        return {"unreadable": f"{path}: {e}"}
 
 
 def record_sync(db_path: Path, record: SyncRecord) -> str | None:
