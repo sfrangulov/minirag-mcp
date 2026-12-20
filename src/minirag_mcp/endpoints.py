@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
@@ -31,9 +32,20 @@ class Endpoint:
 
 
 EMBED_BATCH = 32
+# Held for each embeddings request; the worker processes of a sync share one lock here.
+# llama.cpp's server does not serve its queue in order: while two clients keep it busy, one
+# request can wait for as long as they go on, past any timeout. Taking turns costs no
+# throughput: one request of EMBED_BATCH texts already fills the server's slots.
+_embed_turn: contextlib.AbstractContextManager = contextlib.nullcontext()
 RERANK_TIMEOUT = 10.0
 RERANK_RETRY_SECONDS = 60.0
 _BODY_CHARS = 300
+
+
+def take_turns(lock: contextlib.AbstractContextManager) -> None:
+    """Make every embeddings request of this process wait for `lock`, outside the timeout."""
+    global _embed_turn
+    _embed_turn = lock
 
 
 def _session() -> requests.Session:
@@ -133,7 +145,8 @@ class EmbeddingEndpoint(_Client):
 
     def _embed_batch(self, batch: list[str], timeout: float | None) -> list[list[float]]:
         url = self.endpoint.url
-        reply = self._post({"input": batch}, timeout)
+        with _embed_turn:
+            reply = self._post({"input": batch}, timeout)
         try:
             rows = sorted(reply["data"], key=lambda row: row["index"])
             if [row["index"] for row in rows] != list(range(len(batch))):

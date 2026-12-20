@@ -583,10 +583,11 @@ endpoint is accepted only for a model whose window minirag knows
   that cannot be reached, leaves labels unset and says why, as a missing model does. With
   an endpoint the `[classify]` extra is not needed.
 
-Many sync workers share one endpoint, and under that load a very large file can run past
-the 120-second embedding timeout and fail; the next sync reads it again. For the first
-build of a large corpus, a moderate `sync_workers` (4, say) and a second sync are worth
-it.
+The workers of one sync send their embedding requests one at a time, 32 texts each.
+llama.cpp's server does not answer its queue in order, and with several clients posting
+without a pause one request can wait until they stop. Other clients of the same server
+take no part in that, so while another sync or a benchmark keeps it busy a request can
+still run past the 120-second timeout and its file fail; the next sync reads it again.
 
 **The llama.cpp router.** One `llama-server` in router mode serves all three, each a
 section of its preset file: the embedding model with `embeddings = true`, the reranker

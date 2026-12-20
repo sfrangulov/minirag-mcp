@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import ipaddress
 import json
@@ -12,6 +13,7 @@ import re
 import socket
 import threading
 import time
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -620,7 +622,8 @@ class _LlamaHandler(BaseHTTPRequestHandler):
         )
         route = parts.path
         if llama.delay:
-            time.sleep(llama.delay)
+            with llama.serving(route):
+                time.sleep(llama.delay)
         if route in llama.fail:
             status, text = llama.fail[route]
             self._send(status, text.encode("utf-8"), "text/plain")
@@ -705,9 +708,23 @@ class FakeLlama:
         self.token_count: int | None = None
         self.split_letters = False
         self.delay = 0.0  # seconds every reply waits
+        self.most_at_once: Counter[str] = Counter()  # per route, while a delay is set
+        self._now: Counter[str] = Counter()
+        self._counting = threading.Lock()
 
     def url(self, path: str = "") -> str:
         return f"http://127.0.0.1:{self.port}{path}"
+
+    @contextlib.contextmanager
+    def serving(self, route: str):
+        with self._counting:
+            self._now[route] += 1
+            self.most_at_once[route] = max(self.most_at_once[route], self._now[route])
+        try:
+            yield
+        finally:
+            with self._counting:
+                self._now[route] -= 1
 
 
 @pytest.fixture

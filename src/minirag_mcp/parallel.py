@@ -16,11 +16,14 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
+from minirag_mcp import endpoints
 from minirag_mcp.endpoints import EndpointError
 
 # Nothing heavier at the top: every worker process imports this module first, so fastembed
 # and the pipeline are imported where they are used.
 if TYPE_CHECKING:
+    from multiprocessing.synchronize import Lock
+
     from minirag_mcp.config import Config
     from minirag_mcp.ingest.pipeline import Pipeline, PreparedDocument
     from minirag_mcp.store import ChunkRecord, Store
@@ -189,8 +192,9 @@ _preparer: Preparer | None = None
 _unbuilt: str | None = None
 
 
-def _init_worker(make_preparer: bytes) -> None:
+def _init_worker(make_preparer: bytes, embed_turn: Lock) -> None:
     global _preparer, _unbuilt
+    endpoints.take_turns(embed_turn)
     # A stdio MCP server's stdout is its protocol channel, and this process inherited it.
     os.dup2(2, 1)
     # Tesseract's OpenMP threads would otherwise multiply with the workers.
@@ -214,13 +218,15 @@ def _run(
 ) -> Generator[Prepared, None, list[Path]]:
     """Prepare paths from the left of `waiting` in one pool, each yielded as it finishes.
     Returns the paths the pool had in flight when it broke, else []."""
+    # Spawn, never fork: the parent may be the MCP server with LanceDB and sync threads
+    # running, and a forked child inherits their locks in whatever state they are in.
+    context = multiprocessing.get_context("spawn")
     pool = ProcessPoolExecutor(
         workers,
-        # Spawn, never fork: the parent may be the MCP server with LanceDB and sync threads
-        # running, and a forked child inherits their locks in whatever state they are in.
-        mp_context=multiprocessing.get_context("spawn"),
+        mp_context=context,
         initializer=_init_worker,
-        initargs=(make_preparer,),
+        # A lock per pool: a worker that dies holding it takes the pool down, not the next.
+        initargs=(make_preparer, context.Lock()),
     )
     running: dict[Future[Prepared], Path] = {}
     try:

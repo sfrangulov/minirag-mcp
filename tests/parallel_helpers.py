@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from conftest import FakeEmbedder
-from minirag_mcp.endpoints import EndpointError
+from minirag_mcp.endpoints import EmbeddingEndpoint, Endpoint, EndpointError
 
 SLOW_ROUTER = "http://router.test/v1/embeddings did not answer within 120 s"
 CRASH_MARK = "KILLS-ITS-WORKER"
@@ -54,6 +54,16 @@ class Preparer:
                     return NEVER_RELEASED
                 time.sleep(0.01)
         return path.read_text()
+
+
+class EndpointPreparer:
+    """Embeds every file as 40 texts, two requests, through the endpoint at `url`."""
+
+    def __init__(self, url: str) -> None:
+        self._endpoint = EmbeddingEndpoint(Endpoint(url, "e5"))
+
+    def prepare_file(self, path: Path, *, rules_checked: bool, rows_checked: bool) -> str:
+        return str(len(self._endpoint.embed([path.read_text()] * 40)))
 
 
 def broken_factory():
